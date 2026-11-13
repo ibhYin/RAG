@@ -34,6 +34,8 @@ from rag.index_manifest import read_index_embedding_model
 
 
 STATIC_DIR = Path(__file__).resolve().parent / "web_static"
+# 项目框架图由 docs/build_architecture_page.py 生成，只读挂出来给管理员看。
+ARCHITECTURE_PAGE = Path(__file__).resolve().parents[1] / "docs" / "architecture.html"
 logger = logging.getLogger(__name__)
 
 # 运行中的代码版本（进程启动时算一次并缓存），前端展示用。
@@ -141,6 +143,8 @@ class WebRequestHandler(BaseHTTPRequestHandler):
             )
         elif parsed.path == "/logout":
             self._handle_logout_redirect()
+        elif parsed.path == "/architecture":
+            self._handle_architecture_page()
         elif parsed.path == "/api/me":
             self._handle_me()
         elif parsed.path == "/api/status":
@@ -1770,6 +1774,42 @@ class WebRequestHandler(BaseHTTPRequestHandler):
 
     def _send_error(self, status: int, message: str) -> None:
         self._send_json({"error": message}, status=status)
+
+    def _handle_architecture_page(self) -> None:
+        """Serve the generated project-architecture page (admin only).
+
+        The generator writes a self-contained HTML file with inline <script>
+        and <style>, so the global CSP would block it. We relax the policy for
+        **this one response only** and keep it strict everywhere else.
+
+        That relaxation is safe only because the bytes come from a file on
+        disk, generated from this repo's own source by a local script — no
+        request data reaches the page. If this route ever starts interpolating
+        anything user-controlled, script-src must go back to 'self'.
+        """
+
+        self._require_admin()
+        if not ARCHITECTURE_PAGE.is_file():
+            raise RequestError(
+                HTTPStatus.NOT_FOUND,
+                "框架图尚未生成，请先运行 python3 docs/build_architecture_page.py",
+            )
+
+        body = ARCHITECTURE_PAGE.read_bytes()
+        self.send_response(HTTPStatus.OK)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-cache")
+        self.send_header(
+            "Content-Security-Policy",
+            "default-src 'self'; base-uri 'none'; "
+            "script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'",
+        )
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("X-Frame-Options", "DENY")
+        self.end_headers()
+        self.wfile.write(body)
 
     def _content_type(self, path: Path) -> str:
         suffix = path.suffix.lower()

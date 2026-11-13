@@ -22,6 +22,7 @@ export const el = {
   navEval: document.querySelector("#nav-eval"),
   navSettings: document.querySelector("#nav-settings"),
   navUsers: document.querySelector("#nav-users"),
+  navArchitecture: document.querySelector("#nav-architecture"),
   navLibraryBadge: document.querySelector("#nav-library-badge"),
   userSwitcher: document.querySelector("#user-switcher"),
   userButton: document.querySelector("#user-button"),
@@ -289,6 +290,9 @@ function renderNavGating() {
     const link = links[name];
     if (link) link.hidden = !allowed;
   }
+  // 框架图是服务端直出的独立页面（普通 href，不是 hash 路由），不进 ADMIN_PAGES：
+  // 那张名单同时驱动「离开无权页面」的路由跳转，混进来会让导航去找不存在的路由。
+  if (el.navArchitecture) el.navArchitecture.hidden = !allowed;
   // Leaving a now-forbidden page (user switched to non-admin).
   if (!allowed && ADMIN_PAGES.includes(currentName)) {
     router.navigate("ask");
