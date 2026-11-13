@@ -1,27 +1,15 @@
 import json
-from email.message import Message
-from http import HTTPStatus
 
 import pytest
+from fastapi.testclient import TestClient
 
 from app.config import Settings
-from app.web import RequestError, WebRequestHandler
+from app.web import app as web_app, _login_failures
+from app.web_auth import create_session
 
 
-def make_me_handler(path: str, user_id: str = "", secret: str = "test-secret") -> WebRequestHandler:
-    from app.web_auth import create_session
-
-    handler = object.__new__(WebRequestHandler)
-    headers = Message()
-    if user_id:
-        headers["Cookie"] = f"rag_session={create_session(user_id, secret)}"
-    handler.headers = headers
-    handler.path = path
-    handler.captured = {}
-    handler._send_json = lambda payload, status=HTTPStatus.OK: handler.captured.update(
-        payload=payload, status=status
-    )
-    return handler
+def auth_headers(user_id: str, secret: str = "test-secret") -> dict:
+    return {"Cookie": f"rag_session={create_session(user_id, secret)}"}
 
 
 def test_me_returns_policy_identity_and_admin_state(tmp_path, monkeypatch) -> None:
@@ -46,11 +34,11 @@ def test_me_returns_policy_identity_and_admin_state(tmp_path, monkeypatch) -> No
             _env_file=None, access_policy_file=policy_path, web_auth_file=auth_path
         ),
     )
-    handler = make_me_handler("/api/me", "bob")
-    WebRequestHandler._handle_me(handler)
+    client = TestClient(web_app)
+    response = client.get("/api/me", headers=auth_headers("bob"))
 
-    assert handler.captured["status"] == HTTPStatus.OK
-    assert handler.captured["payload"] == {
+    assert response.status_code == 200
+    assert response.json() == {
         "user": "bob",
         "users": [{"id": "bob", "groups": ["finance", "public"]}],
         "is_admin": False,
@@ -70,20 +58,13 @@ def test_me_rejects_user_missing_from_policy(tmp_path, monkeypatch) -> None:
             _env_file=None, access_policy_file=policy_path, web_auth_file=auth_path
         ),
     )
-    handler = make_me_handler("/api/me", "carol")
+    client = TestClient(web_app)
+    response = client.get("/api/me", headers=auth_headers("carol"))
 
-    try:
-        WebRequestHandler._handle_me(handler)
-    except RequestError as error:
-        assert error.status == HTTPStatus.UNAUTHORIZED
-    else:
-        raise AssertionError("expected unauthorized")
+    assert response.status_code == 401
 
 
 def test_login_locks_after_repeated_failures(tmp_path, monkeypatch) -> None:
-    import app.web as web_module
-    from app.web import WebRequestHandler
-
     policy_path = tmp_path / "policy.json"
     policy_path.write_text(
         '{"users": {"locked": {"groups": ["public"]}}}', encoding="utf-8"
@@ -103,18 +84,16 @@ def test_login_locks_after_repeated_failures(tmp_path, monkeypatch) -> None:
     )
     monkeypatch.setattr("app.web.verify_password", lambda password, encoded: False)
 
-    handler = object.__new__(WebRequestHandler)
-    handler.client_address = ("127.0.0.1", 12345)
-    handler.headers = Message()
-    handler._read_json = lambda: {"username": "locked", "password": "wrong"}
-    handler._send_json = lambda payload, status=HTTPStatus.OK: None
-
-    web_module._login_failures.clear()
+    client = TestClient(web_app)
+    _login_failures.clear()
     for _ in range(8):
-        with pytest.raises(RequestError) as error:
-            handler._handle_login()
-        assert error.value.status == HTTPStatus.UNAUTHORIZED
+        response = client.post(
+            "/api/login", json={"username": "locked", "password": "wrong"}
+        )
+        assert response.status_code == 401
 
-    with pytest.raises(RequestError) as error:
-        handler._handle_login()
-    assert error.value.status == HTTPStatus.TOO_MANY_REQUESTS
+    response = client.post(
+        "/api/login", json={"username": "locked", "password": "wrong"}
+    )
+    assert response.status_code == 429
+    assert "尝试次数过多" in response.json()["error"]

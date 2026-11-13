@@ -11,7 +11,7 @@ from langchain_openai import OpenAIEmbeddings
 from app import config, rebuild, service
 from app.config import Settings
 from app.uploads import UploadJobStore
-from app.web import RequestError, WebRequestHandler
+from app.web import RequestError
 from rag import markdown_cache, vector_store
 from rag.index_manifest import read_index_embedding_model, write_index_manifest
 from rag.splitter import split_documents
@@ -240,31 +240,48 @@ def test_batch_delete_reports_partial_failure_and_foreign_kb(corpus, monkeypatch
     assert "foreign#1" in old.get()["ids"]
 
 
-def handler(payload):
-    h = object.__new__(WebRequestHandler)
-    h._read_json = lambda: dict(payload)
-    h._require_admin = lambda: None
-    h._send_json = lambda result, **kwargs: result
-    return h
-
-
 def test_batch_route_checks_admin_and_kb_before_delete(corpus, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from app.web import app as web_app
+
     settings, _ = corpus
     monkeypatch.setattr("app.web.get_settings", lambda: settings)
-    h = handler({"knowledge_base_id": "other", "doc_ids": ["live"]})
-    with pytest.raises(RequestError, match="知识库已变化"):
-        h._handle_document_delete_batch()
-    h._require_admin = lambda: (_ for _ in ()).throw(RequestError(403, "admin required"))
-    with pytest.raises(RequestError, match="admin required"):
-        h._handle_document_delete_batch()
+    client = TestClient(web_app)
+
+    response = client.post(
+        "/api/documents/delete-batch",
+        json={"knowledge_base_id": "other", "doc_ids": ["live"]},
+    )
+    assert response.status_code == 400
+    assert "知识库已变化" in response.json()["error"]
+
+    def deny(request):
+        from app.web import RequestError as _RequestError
+
+        raise _RequestError(403, "admin required")
+
+    monkeypatch.setattr("app.web._require_admin", deny)
+    response = client.post(
+        "/api/documents/delete-batch",
+        json={"knowledge_base_id": "other", "doc_ids": ["live"]},
+    )
+    assert response.status_code == 403
+    assert response.json()["error"] == "admin required"
 
 
-def test_section_config_rejects_cross_section_and_masked_secret():
-    h = handler({"section": "mineru", "embedding_model": "new"})
-    with pytest.raises(RequestError, match="本节"):
-        h._handle_update_config()
+def test_section_config_rejects_cross_section_and_masked_secret(monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from app.web import RequestError, _read_config_updates, app as web_app
+
+    monkeypatch.setattr("app.web.get_settings", lambda: Settings(_env_file=None))
+    client = TestClient(web_app)
+    response = client.post("/api/config", json={"section": "mineru", "embedding_model": "new"})
+    assert response.status_code == 400
+    assert "本节" in response.json()["error"]
     with pytest.raises(RequestError, match="占位符"):
-        WebRequestHandler._read_config_updates({"embedding_api_key": "••••1234"})
+        _read_config_updates({"embedding_api_key": "••••1234"})
 
 
 def test_force_reparse_bypasses_complete_cached_output(corpus, monkeypatch):

@@ -9,7 +9,7 @@ from app.access import UserContext
 from app.aggregate import count_by_doc, greedy_cluster, run_aggregate
 from app.aggregate_jobs import AggregateJobStore
 from app.config import Settings
-from app.web import RequestError, WebRequestHandler
+from app.web import RequestError, _read_aggregate_params
 from chains.aggregate_chain import parse_extraction_json
 
 
@@ -231,5 +231,5 @@ def test_aggregate_job_is_scoped_to_owner(monkeypatch) -> None:
 def test_read_aggregate_params_rejects_out_of_range_values() -> None:
     for payload in ({"sample_size": 5}, {"top_categories": 0}, {"top_categories": 11}):
         with pytest.raises(RequestError) as error:
-            WebRequestHandler._read_aggregate_params(payload)
+            _read_aggregate_params(payload)
         assert error.value.status == 400

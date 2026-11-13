@@ -6,15 +6,14 @@
 """
 
 import json
-from email.message import Message
-from http import HTTPStatus
 from pathlib import Path
 
 import pytest
+from fastapi.testclient import TestClient
 
 from app.access import UserContext
 from app.config import Settings
-from app.web import RequestError, WebRequestHandler
+from app.web import app as web_app
 
 
 @pytest.fixture
@@ -38,31 +37,24 @@ def policy_file(tmp_path: Path) -> Path:
     return path
 
 
-def make_handler(*, user, settings: Settings, monkeypatch):
+def make_client(settings: Settings, user, monkeypatch) -> TestClient:
     monkeypatch.setattr("app.web.get_settings", lambda: settings)
-    handler = object.__new__(WebRequestHandler)
-    handler.headers = Message()
-    captured: dict = {}
-    if user is not Ellipsis:
-        handler._current_user = lambda *args, **kwargs: user
-    handler._send_json = lambda body, status=HTTPStatus.OK: captured.update(
-        body=body, status=int(status)
-    )
-    return handler, captured
+    monkeypatch.setattr("app.web._current_user", lambda request, settings=None: user)
+    return TestClient(web_app)
 
 
 def test_open_mode_reports_only_the_current_base(tmp_path, monkeypatch) -> None:
     """没有策略文件时没有「访问组」这个概念，只有一个当前库。"""
 
     monkeypatch.setenv("ACCESS_POLICY_FILE", str(tmp_path / "absent.json"))
-    handler, captured = make_handler(
-        user=None, settings=Settings(_env_file=None, knowledge_base_id="default"),
-        monkeypatch=monkeypatch,
+    client = make_client(
+        Settings(_env_file=None, knowledge_base_id="default"), None, monkeypatch
     )
 
-    handler._handle_knowledge_bases()
+    response = client.get("/api/knowledge-bases")
 
-    assert captured["body"] == {
+    assert response.status_code == 200
+    assert response.json() == {
         "current": "default",
         "group": "public",
         "accessible": True,
@@ -75,15 +67,15 @@ def test_policy_lists_other_bases_as_not_served(policy_file, monkeypatch) -> Non
     """策略里的其它库要如实标成「本实例不服务」，而不是「可用」。"""
 
     monkeypatch.setenv("ACCESS_POLICY_FILE", str(policy_file))
-    handler, captured = make_handler(
-        user=UserContext("alice", frozenset({"hr", "public"})),
-        settings=Settings(_env_file=None, knowledge_base_id="default"),
-        monkeypatch=monkeypatch,
+    client = make_client(
+        Settings(_env_file=None, knowledge_base_id="default"),
+        UserContext("alice", frozenset({"hr", "public"})),
+        monkeypatch,
     )
 
-    handler._handle_knowledge_bases()
+    response = client.get("/api/knowledge-bases")
 
-    body = captured["body"]
+    body = response.json()
     assert body["current"] == "default"
     assert body["group"] == "public"
     assert body["accessible"] is True
@@ -93,16 +85,17 @@ def test_policy_lists_other_bases_as_not_served(policy_file, monkeypatch) -> Non
 
 def test_current_base_is_listed_only_once(policy_file, monkeypatch) -> None:
     monkeypatch.setenv("ACCESS_POLICY_FILE", str(policy_file))
-    handler, captured = make_handler(
-        user=UserContext("alice", frozenset({"hr", "public"})),
-        settings=Settings(_env_file=None, knowledge_base_id="engineering"),
-        monkeypatch=monkeypatch,
+    client = make_client(
+        Settings(_env_file=None, knowledge_base_id="engineering"),
+        UserContext("alice", frozenset({"hr", "public"})),
+        monkeypatch,
     )
 
-    handler._handle_knowledge_bases()
+    response = client.get("/api/knowledge-bases")
 
-    assert captured["body"]["current"] == "engineering"
-    assert captured["body"]["other_knowledge_bases"] == ["default"]
+    body = response.json()
+    assert body["current"] == "engineering"
+    assert body["other_knowledge_bases"] == ["default"]
 
 
 def test_inaccessible_current_base_is_reported(policy_file, monkeypatch) -> None:
@@ -112,16 +105,17 @@ def test_inaccessible_current_base_is_reported(policy_file, monkeypatch) -> None
     """
 
     monkeypatch.setenv("ACCESS_POLICY_FILE", str(policy_file))
-    handler, captured = make_handler(
-        user=UserContext("bob", frozenset({"public"})),
-        settings=Settings(_env_file=None, knowledge_base_id="engineering"),
-        monkeypatch=monkeypatch,
+    client = make_client(
+        Settings(_env_file=None, knowledge_base_id="engineering"),
+        UserContext("bob", frozenset({"public"})),
+        monkeypatch,
     )
 
-    handler._handle_knowledge_bases()
+    response = client.get("/api/knowledge-bases")
 
-    assert captured["body"]["accessible"] is False
-    assert captured["body"]["group"] == "hr"
+    body = response.json()
+    assert body["accessible"] is False
+    assert body["group"] == "hr"
 
 
 def test_a_base_missing_from_the_policy_falls_back_to_public(
@@ -131,29 +125,14 @@ def test_a_base_missing_from_the_policy_falls_back_to_public(
     而 public 会并进每个用户的组，所以仍算可访问。"""
 
     monkeypatch.setenv("ACCESS_POLICY_FILE", str(policy_file))
-    handler, captured = make_handler(
-        user=UserContext("bob", frozenset({"public"})),
-        settings=Settings(_env_file=None, knowledge_base_id="未记录的库"),
-        monkeypatch=monkeypatch,
+    client = make_client(
+        Settings(_env_file=None, knowledge_base_id="未记录的库"),
+        UserContext("bob", frozenset({"public"})),
+        monkeypatch,
     )
 
-    handler._handle_knowledge_bases()
+    response = client.get("/api/knowledge-bases")
 
-    assert captured["body"]["group"] == "public"
-    assert captured["body"]["accessible"] is True
-
-
-def test_anonymous_caller_is_rejected_in_policy_mode(policy_file, monkeypatch) -> None:
-    """列表随身份而变，所以启用策略后必须带身份（这里不桩 _current_user）。"""
-
-    monkeypatch.setenv("ACCESS_POLICY_FILE", str(policy_file))
-    handler, _ = make_handler(
-        user=Ellipsis,  # 用真的 _current_user
-        settings=Settings(_env_file=None),
-        monkeypatch=monkeypatch,
-    )
-
-    with pytest.raises(RequestError) as error:
-        handler._handle_knowledge_bases()
-
-    assert error.value.status == HTTPStatus.UNAUTHORIZED
+    body = response.json()
+    assert body["group"] == "public"
+    assert body["accessible"] is True

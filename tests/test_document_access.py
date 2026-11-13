@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 from http import HTTPStatus
 
-from app.access import known_groups
+from app.access import UserContext, known_groups
 from app.config import Settings
 from app.service import set_document_access
 
@@ -196,21 +196,23 @@ def test_admin_ids_are_not_offered_as_groups(tmp_path: Path) -> None:
 # --- endpoint -------------------------------------------------------------
 
 
-def _handler(user):
-    from app.web import WebRequestHandler
+def _endpoint_client(settings, monkeypatch, user):
+    from fastapi.testclient import TestClient
 
-    handler = object.__new__(WebRequestHandler)
-    captured: dict = {}
-    handler._require_admin = lambda: user
-    handler._read_json = lambda: {"groups": ["engineering"]}
-    handler._send_json = lambda body, status=HTTPStatus.OK: captured.update(
-        body=body, status=int(status)
+    from app.access import UserContext
+    from app.web import app as web_app
+
+    monkeypatch.setattr("app.web.get_settings", lambda: settings)
+    monkeypatch.setattr(
+        "app.web._require_admin", lambda request: user or UserContext("alice", frozenset({"hr"}))
     )
-    return handler, captured
+    return TestClient(web_app)
 
 
 def test_endpoint_reports_the_updated_chunk_count(settings, monkeypatch) -> None:
-    from app.access import UserContext
+    from fastapi.testclient import TestClient
+
+    from app.web import app as web_app
 
     _patch_store(
         monkeypatch,
@@ -220,52 +222,51 @@ def test_endpoint_reports_the_updated_chunk_count(settings, monkeypatch) -> None
         ],
     )
     monkeypatch.setattr("app.web.get_settings", lambda: settings)
-    handler, captured = _handler(UserContext("alice", frozenset({"hr"})))
+    monkeypatch.setattr(
+        "app.web._require_admin",
+        lambda request: UserContext("alice", frozenset({"hr"})),
+    )
+    client = TestClient(web_app)
 
-    handler._handle_document_access("doc")
+    response = client.post("/api/documents/doc/access", json={"groups": ["engineering"]})
 
-    assert captured["status"] == HTTPStatus.OK
-    assert captured["body"]["updated_chunks"] == 2
-    assert captured["body"]["access_groups"] == ["engineering"]
+    assert response.status_code == HTTPStatus.OK
+    body = response.json()
+    assert body["updated_chunks"] == 2
+    assert body["access_groups"] == ["engineering"]
 
 
 def test_endpoint_accepts_legacy_single_group(settings, monkeypatch) -> None:
-    from app.access import UserContext
+    from fastapi.testclient import TestClient
+
+    from app.web import app as web_app
 
     _patch_store(monkeypatch, [{"doc_id": "doc", "document_access_group": "public"}])
     monkeypatch.setattr("app.web.get_settings", lambda: settings)
-    handler, captured = _handler(UserContext("alice", frozenset({"hr"})))
-    handler._read_json = lambda: {"group": "engineering"}
+    monkeypatch.setattr(
+        "app.web._require_admin",
+        lambda request: UserContext("alice", frozenset({"hr"})),
+    )
+    client = TestClient(web_app)
 
-    handler._handle_document_access("doc")
+    response = client.post("/api/documents/doc/access", json={"group": "engineering"})
 
-    assert captured["body"]["access_groups"] == ["engineering"]
+    assert response.json()["access_groups"] == ["engineering"]
 
 
 def test_endpoint_maps_an_unknown_group_to_400(settings, monkeypatch) -> None:
-    from app.access import UserContext
-    from app.web import RequestError
-
     _patch_store(monkeypatch, [{"doc_id": "doc", "document_access_group": "public"}])
-    monkeypatch.setattr("app.web.get_settings", lambda: settings)
-    handler, _ = _handler(UserContext("alice", frozenset({"hr"})))
-    handler._read_json = lambda: {"groups": ["legal"]}
+    client = _endpoint_client(settings, monkeypatch, None)
 
-    with pytest.raises(RequestError) as error:
-        handler._handle_document_access("doc")
+    response = client.post("/api/documents/doc/access", json={"groups": ["legal"]})
 
-    assert error.value.status == HTTPStatus.BAD_REQUEST
+    assert response.status_code == HTTPStatus.BAD_REQUEST
 
 
 def test_endpoint_maps_a_missing_document_to_404(settings, monkeypatch) -> None:
-    from app.access import UserContext
-    from app.web import RequestError
-
     _patch_store(monkeypatch, [])
-    monkeypatch.setattr("app.web.get_settings", lambda: settings)
-    handler, _ = _handler(UserContext("alice", frozenset({"hr"})))
+    client = _endpoint_client(settings, monkeypatch, None)
 
-    with pytest.raises(RequestError) as error:
-        handler._handle_document_access("nope")
+    response = client.post("/api/documents/nope/access", json={"groups": ["engineering"]})
 
-    assert error.value.status == HTTPStatus.NOT_FOUND
+    assert response.status_code == HTTPStatus.NOT_FOUND

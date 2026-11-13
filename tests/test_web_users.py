@@ -1,28 +1,11 @@
 import json
-from email.message import Message
-from http import HTTPStatus
 
 import pytest
+from fastapi.testclient import TestClient
 
 from app.config import Settings
-from app.web import RequestError, WebRequestHandler
-
-
-def make_handler(method: str, path: str, user_id: str, body: dict | None = None):
-    from app.web_auth import create_session
-
-    handler = object.__new__(WebRequestHandler)
-    headers = Message()
-    headers["Cookie"] = f"rag_session={create_session(user_id, 'test-secret')}"
-    handler.headers = headers
-    handler.path = path
-    handler.captured = {}
-    handler._send_json = lambda payload, status=HTTPStatus.OK: handler.captured.update(
-        payload=payload, status=status
-    )
-    handler._read_json = lambda: body or {}
-    handler._dispatch = method
-    return handler
+from app.web import app as web_app
+from app.web_auth import create_session
 
 
 def install_settings(tmp_path, monkeypatch):
@@ -53,33 +36,37 @@ def install_settings(tmp_path, monkeypatch):
     return settings
 
 
+def auth_headers(user_id: str, secret: str = "test-secret") -> dict:
+    return {"Cookie": f"rag_session={create_session(user_id, secret)}"}
+
+
 def test_users_list_requires_admin(tmp_path, monkeypatch) -> None:
     install_settings(tmp_path, monkeypatch)
 
-    handler = make_handler("GET", "/api/users", "demo-admin")
-    WebRequestHandler._handle_users_list(handler)
-    assert handler.captured["status"] == HTTPStatus.OK
-    names = {user["username"] for user in handler.captured["payload"]["users"]}
+    client = TestClient(web_app)
+    response = client.get("/api/users", headers=auth_headers("demo-admin"))
+    assert response.status_code == 200
+    names = {user["username"] for user in response.json()["users"]}
     assert names == {"demo-admin", "demo-reader", "bob"}
 
-    handler = make_handler("GET", "/api/users", "bob")
-    with pytest.raises(RequestError) as error:
-        WebRequestHandler._handle_users_list(handler)
-    assert error.value.status == HTTPStatus.FORBIDDEN
+    response = client.get("/api/users", headers=auth_headers("bob"))
+    assert response.status_code == 403
+    assert response.json() == {"error": "需要管理员权限"}
 
 
-def test_users_create_via_handler(tmp_path, monkeypatch) -> None:
+def test_users_create_via_endpoint(tmp_path, monkeypatch) -> None:
     settings = install_settings(tmp_path, monkeypatch)
 
-    handler = make_handler(
-        "POST",
+    client = TestClient(web_app)
+    response = client.post(
         "/api/users",
-        "demo-admin",
-        body={"username": "carol", "password": "secret123", "groups": ["finance"], "is_admin": False},
+        headers=auth_headers("demo-admin"),
+        json={"username": "carol", "password": "secret123", "groups": ["finance"], "is_admin": False},
     )
-    WebRequestHandler._handle_users_create(handler)
-    assert handler.captured["payload"]["username"] == "carol"
-    assert handler.captured["payload"]["groups"] == ["finance"]
+    assert response.status_code == 200
+    body = response.json()
+    assert body["username"] == "carol"
+    assert body["groups"] == ["finance"]
 
     policy = json.loads(settings.access_policy_file.read_text(encoding="utf-8"))
     auth = json.loads(settings.web_auth_file.read_text(encoding="utf-8"))
@@ -87,53 +74,51 @@ def test_users_create_via_handler(tmp_path, monkeypatch) -> None:
     assert "carol" in auth["users"]
 
     # 非管理员创建被拒
-    handler = make_handler(
-        "POST", "/api/users", "bob", body={"username": "dave", "password": "secret123", "groups": []}
+    response = client.post(
+        "/api/users",
+        headers=auth_headers("bob"),
+        json={"username": "dave", "password": "secret123", "groups": []},
     )
-    with pytest.raises(RequestError) as error:
-        WebRequestHandler._handle_users_create(handler)
-    assert error.value.status == HTTPStatus.FORBIDDEN
+    assert response.status_code == 403
 
 
-def test_users_update_via_handler(tmp_path, monkeypatch) -> None:
+def test_users_update_via_endpoint(tmp_path, monkeypatch) -> None:
     settings = install_settings(tmp_path, monkeypatch)
 
-    handler = make_handler(
-        "POST",
+    client = TestClient(web_app)
+    client.post(
         "/api/users",
-        "demo-admin",
-        body={"username": "carol", "password": "secret123", "groups": ["finance"]},
+        headers=auth_headers("demo-admin"),
+        json={"username": "carol", "password": "secret123", "groups": ["finance"]},
     )
-    WebRequestHandler._handle_users_create(handler)
 
-    handler = make_handler(
-        "POST",
+    response = client.post(
         "/api/users/carol",
-        "demo-admin",
-        body={"groups": ["engineering"], "is_admin": True, "password": "newpass1"},
+        headers=auth_headers("demo-admin"),
+        json={"groups": ["engineering"], "is_admin": True, "password": "newpass1"},
     )
-    WebRequestHandler._handle_users_update(handler, "carol")
-    assert handler.captured["payload"]["is_admin"] is True
-    assert handler.captured["payload"]["groups"] == ["engineering"]
+    assert response.status_code == 200
+    body = response.json()
+    assert body["is_admin"] is True
+    assert body["groups"] == ["engineering"]
 
     policy = json.loads(settings.access_policy_file.read_text(encoding="utf-8"))
     assert policy["users"]["carol"]["groups"] == ["engineering"]
     assert "carol" in policy["admins"]
 
 
-def test_users_delete_via_handler(tmp_path, monkeypatch) -> None:
+def test_users_delete_via_endpoint(tmp_path, monkeypatch) -> None:
     settings = install_settings(tmp_path, monkeypatch)
-    handler = make_handler(
-        "POST",
+    client = TestClient(web_app)
+    client.post(
         "/api/users",
-        "demo-admin",
-        body={"username": "carol", "password": "secret123", "groups": []},
+        headers=auth_headers("demo-admin"),
+        json={"username": "carol", "password": "secret123", "groups": []},
     )
-    WebRequestHandler._handle_users_create(handler)
 
-    handler = make_handler("DELETE", "/api/users/carol", "demo-admin")
-    WebRequestHandler._handle_users_delete(handler, "carol")
-    assert handler.captured["payload"] == {"deleted": "carol"}
+    response = client.delete("/api/users/carol", headers=auth_headers("demo-admin"))
+    assert response.status_code == 200
+    assert response.json() == {"deleted": "carol"}
 
     policy = json.loads(settings.access_policy_file.read_text(encoding="utf-8"))
     auth = json.loads(settings.web_auth_file.read_text(encoding="utf-8"))
@@ -143,7 +128,8 @@ def test_users_delete_via_handler(tmp_path, monkeypatch) -> None:
 
 def test_users_delete_self_rejected(tmp_path, monkeypatch) -> None:
     install_settings(tmp_path, monkeypatch)
-    handler = make_handler("DELETE", "/api/users/demo-admin", "demo-admin")
-    with pytest.raises(RequestError) as error:
-        WebRequestHandler._handle_users_delete(handler, "demo-admin")
-    assert error.value.status == HTTPStatus.BAD_REQUEST
+    client = TestClient(web_app)
+
+    response = client.delete("/api/users/demo-admin", headers=auth_headers("demo-admin"))
+
+    assert response.status_code == 400

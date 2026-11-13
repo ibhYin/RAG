@@ -1,100 +1,92 @@
-import io
-import json
-from email.message import Message
 from http import HTTPStatus
 
 import pytest
+from fastapi.testclient import TestClient
 
 from app.config import Settings
-from app.web import RequestError, WebRequestHandler
-
-
-def make_handler(payload: object) -> WebRequestHandler:
-    body = json.dumps(payload).encode("utf-8")
-    handler = object.__new__(WebRequestHandler)
-    handler.headers = Message()
-    handler.headers["Content-Type"] = "application/json"
-    handler.headers["Content-Length"] = str(len(body))
-    handler.rfile = io.BytesIO(body)
-    return handler
-
-
-def test_read_json_rejects_non_object_payload() -> None:
-    handler = make_handler(["not", "an", "object"])
-
-    with pytest.raises(RequestError) as error:
-        handler._read_json()
-
-    assert error.value.status == HTTPStatus.BAD_REQUEST
+from app.web import (
+    RequestError,
+    _index_model_info,
+    _read_bool,
+    _read_config_updates,
+    _read_request_model,
+    _serve_static,
+    _status_payload,
+)
+from app.access import UserContext
 
 
 def test_read_bool_does_not_treat_strings_as_true() -> None:
     with pytest.raises(RequestError) as error:
-        WebRequestHandler._read_bool({"rebuild": "false"}, "rebuild")
+        _read_bool({"rebuild": "false"}, "rebuild")
 
     assert error.value.status == HTTPStatus.BAD_REQUEST
 
 
-def test_read_json_rejects_missing_or_wrong_content_type() -> None:
-    for content_type in (None, "text/plain"):
-        handler = make_handler({"question": "test"})
-        if content_type is None:
-            del handler.headers["Content-Type"]
-        else:
-            handler.headers.replace_header("Content-Type", content_type)
+def test_json_body_rejects_non_object_payload() -> None:
+    from app.web import app
 
-        with pytest.raises(RequestError) as error:
-            handler._read_json()
+    client = TestClient(app)
 
-        assert error.value.status == HTTPStatus.UNSUPPORTED_MEDIA_TYPE
+    response = client.post("/api/login", json=["not", "an", "object"])
+
+    assert response.status_code == HTTPStatus.BAD_REQUEST
+    assert response.json() == {"error": "JSON body must be an object"}
 
 
-def test_read_json_rejects_oversized_body(monkeypatch) -> None:
-    handler = make_handler({"question": "too large"})
+def test_json_body_rejects_missing_or_wrong_content_type() -> None:
+    from app.web import app
+
+    client = TestClient(app)
+    for headers in ({}, {"Content-Type": "text/plain"}):
+        response = client.post("/api/login", content=b"{}", headers=headers)
+
+        assert response.status_code == HTTPStatus.UNSUPPORTED_MEDIA_TYPE
+        assert response.json() == {"error": "Expected application/json"}
+
+
+def test_json_body_rejects_oversized_body(monkeypatch) -> None:
+    from app.web import app
+
     monkeypatch.setattr(
         "app.web.get_settings",
         lambda: Settings(max_request_bytes=4),
     )
+    client = TestClient(app)
 
-    with pytest.raises(RequestError) as error:
-        handler._read_json()
+    response = client.post("/api/login", json={"question": "too large"})
 
-    assert error.value.status == HTTPStatus.REQUEST_ENTITY_TOO_LARGE
+    assert response.status_code == HTTPStatus.REQUEST_ENTITY_TOO_LARGE
+    assert response.json() == {"error": "Request body is too large"}
 
 
-def test_run_request_hides_unhandled_error_details(monkeypatch) -> None:
-    handler = object.__new__(WebRequestHandler)
-    handler.path = "/api/ask"
-    handler.client_address = ("127.0.0.1", 1234)
-    captured = {}
+def test_unhandled_error_details_are_hidden(monkeypatch) -> None:
+    from types import SimpleNamespace
+
+    from app.web import app
+
+    settings = Settings(_env_file=None)
+    monkeypatch.setattr("app.web.get_settings", lambda: settings)
     monkeypatch.setattr(
-        handler,
-        "_send_error",
-        lambda status, message: captured.update(status=status, message=message),
+        "app.service.answer_question",
+        lambda *args, **kwargs: (_ for _ in ()).throw(RuntimeError("secret detail")),
     )
+    client = TestClient(app, raise_server_exceptions=False)
 
-    handler._run_request(lambda: (_ for _ in ()).throw(RuntimeError("secret detail")))
+    response = client.post("/api/ask", json={"question": "test"})
 
-    assert captured == {
-        "status": HTTPStatus.INTERNAL_SERVER_ERROR,
-        "message": "Internal server error",
-    }
+    assert response.status_code == HTTPStatus.INTERNAL_SERVER_ERROR
+    assert response.json() == {"error": "Internal server error"}
 
 
-def test_static_path_traversal_is_not_served(monkeypatch, tmp_path) -> None:
+def test_static_path_traversal_is_not_served(tmp_path) -> None:
     secret = tmp_path / "secret.txt"
     secret.write_text("secret", encoding="utf-8")
-    handler = object.__new__(WebRequestHandler)
-    captured = {}
-    monkeypatch.setattr(
-        handler,
-        "_send_error",
-        lambda status, message: captured.update(status=status, message=message),
-    )
 
-    handler._send_static_file(secret, "text/plain")
+    with pytest.raises(RequestError) as error:
+        _serve_static(secret, "text/plain")
 
-    assert captured["status"] == HTTPStatus.NOT_FOUND
+    assert error.value.status == HTTPStatus.NOT_FOUND
 
 
 def test_status_lists_every_supported_document(tmp_path, monkeypatch) -> None:
@@ -102,9 +94,8 @@ def test_status_lists_every_supported_document(tmp_path, monkeypatch) -> None:
         (tmp_path / name).touch()
     settings = Settings(data_dir=tmp_path, chroma_persist_dir=tmp_path / "chroma")
     monkeypatch.setattr("app.web.get_settings", lambda: settings)
-    handler = object.__new__(WebRequestHandler)
 
-    status = handler._status_payload()
+    status = _status_payload()
 
     assert {path.rsplit("/", 1)[-1] for path in status["supported_files"]} == {
         "book.pdf",
@@ -115,13 +106,13 @@ def test_status_lists_every_supported_document(tmp_path, monkeypatch) -> None:
 
 def test_read_config_updates_rejects_non_url_base() -> None:
     with pytest.raises(RequestError) as error:
-        WebRequestHandler._read_config_updates({"openai_base_url": "ftp://gateway"})
+        _read_config_updates({"openai_base_url": "ftp://gateway"})
 
     assert error.value.status == HTTPStatus.BAD_REQUEST
 
 
 def test_read_config_updates_keeps_empty_base_url_but_drops_empty_keys() -> None:
-    updates = WebRequestHandler._read_config_updates(
+    updates = _read_config_updates(
         {
             "openai_base_url": "https://gateway.example/v1",
             "embedding_base_url": "",
@@ -138,7 +129,7 @@ def test_read_config_updates_keeps_empty_base_url_but_drops_empty_keys() -> None
 
 
 def test_read_config_updates_accepts_model_names() -> None:
-    updates = WebRequestHandler._read_config_updates(
+    updates = _read_config_updates(
         {"llm_model": "glm-4.5", "embedding_model": "bge-m3:q8_0", "openai_base_url": ""}
     )
 
@@ -151,13 +142,13 @@ def test_read_config_updates_accepts_model_names() -> None:
 
 def test_read_config_updates_rejects_model_name_with_spaces() -> None:
     with pytest.raises(RequestError) as error:
-        WebRequestHandler._read_config_updates({"llm_model": "glm 4.5"})
+        _read_config_updates({"llm_model": "glm 4.5"})
 
     assert error.value.status == HTTPStatus.BAD_REQUEST
 
 
 def test_read_config_updates_drops_blank_model_name() -> None:
-    assert WebRequestHandler._read_config_updates({"llm_model": "   "}) == {}
+    assert _read_config_updates({"llm_model": "   "}) == {}
 
 
 def test_index_model_info_flags_a_mismatch(tmp_path) -> None:
@@ -170,9 +161,8 @@ def test_index_model_info_flags_a_mismatch(tmp_path) -> None:
         chroma_persist_dir=chroma,
         embedding_model="bge-m3:q8_0",
     )
-    handler = object.__new__(WebRequestHandler)
 
-    assert handler._index_model_info(settings) == {
+    assert _index_model_info(settings) == {
         "index_embedding_model": "bge-small-zh:q8_0",
         "embedding_model_mismatch": True,
     }
@@ -184,9 +174,8 @@ def test_index_model_info_is_quiet_without_a_manifest(tmp_path) -> None:
         chroma_persist_dir=tmp_path / "chroma",
         embedding_model="bge-m3:q8_0",
     )
-    handler = object.__new__(WebRequestHandler)
 
-    assert handler._index_model_info(settings) == {
+    assert _index_model_info(settings) == {
         "index_embedding_model": "",
         "embedding_model_mismatch": False,
     }
@@ -202,16 +191,15 @@ def test_index_model_info_is_quiet_when_models_match(tmp_path) -> None:
         chroma_persist_dir=chroma,
         embedding_model="bge-small-zh:q8_0",
     )
-    handler = object.__new__(WebRequestHandler)
 
-    assert handler._index_model_info(settings) == {
+    assert _index_model_info(settings) == {
         "index_embedding_model": "bge-small-zh:q8_0",
         "embedding_model_mismatch": False,
     }
 
 
 def test_read_config_updates_accepts_mineru_token_and_version() -> None:
-    updates = WebRequestHandler._read_config_updates(
+    updates = _read_config_updates(
         {"mineru_api_token": "  secret-token  ", "mineru_model_version": "pipeline"}
     )
 
@@ -222,12 +210,12 @@ def test_read_config_updates_accepts_mineru_token_and_version() -> None:
 
 
 def test_read_config_updates_drops_blank_mineru_token() -> None:
-    assert WebRequestHandler._read_config_updates({"mineru_api_token": "   "}) == {}
+    assert _read_config_updates({"mineru_api_token": "   "}) == {}
 
 
 def test_read_config_updates_rejects_unknown_mineru_version() -> None:
     with pytest.raises(RequestError) as error:
-        WebRequestHandler._read_config_updates({"mineru_model_version": "turbo"})
+        _read_config_updates({"mineru_model_version": "turbo"})
 
     assert error.value.status == HTTPStatus.BAD_REQUEST
 
@@ -235,22 +223,9 @@ def test_read_config_updates_rejects_unknown_mineru_version() -> None:
 def test_read_config_updates_rejects_removed_structurize_provider() -> None:
     # markitdown 已移除，structurize_provider 不再是可配置字段：任何值都应被拒。
     with pytest.raises(RequestError) as error:
-        WebRequestHandler._read_config_updates({"structurize_provider": "mineru"})
+        _read_config_updates({"structurize_provider": "mineru"})
 
     assert error.value.status == HTTPStatus.BAD_REQUEST
-
-
-def make_api_handler(*, user=None, payload=None):
-    """A handler with identity/IO stubbed, for exercising one endpoint method."""
-
-    handler = object.__new__(WebRequestHandler)
-    captured: dict = {}
-    handler._current_user = lambda *args, **kwargs: user
-    handler._read_json = lambda: payload if payload is not None else {}
-    handler._send_json = lambda body, status=HTTPStatus.OK: captured.update(
-        body=body, status=int(status)
-    )
-    return handler, captured
 
 
 @pytest.fixture
@@ -264,129 +239,139 @@ def conversation_store(tmp_path, monkeypatch):
 
 
 def _user(user_id: str):
-    from app.access import UserContext
-
     return UserContext(user_id, frozenset({"public"}))
 
 
-def test_conversation_list_only_returns_the_callers_own(conversation_store) -> None:
+def make_client(monkeypatch, settings=None, user=None):
+    """TestClient with Settings/identity patched at the module boundary."""
+
+    from app.web import app
+
+    monkeypatch.setattr("app.web.get_settings", lambda: settings or Settings(_env_file=None))
+    if user is not Ellipsis:
+        monkeypatch.setattr("app.web._current_user", lambda request, settings=None: user)
+    return TestClient(app)
+
+
+def test_conversation_list_only_returns_the_callers_own(conversation_store, monkeypatch) -> None:
     conversation_store.create("alice")
     conversation_store.create("bob")
 
-    handler, captured = make_api_handler(user=_user("bob"))
-    handler._handle_conversations()
+    client = make_client(monkeypatch, user=_user("bob"))
+    response = client.get("/api/conversations")
 
-    assert captured["status"] == HTTPStatus.OK
-    assert [c["title"] for c in captured["body"]["conversations"]] == ["新对话"]
-    assert len(captured["body"]["conversations"]) == 1
+    assert response.status_code == HTTPStatus.OK
+    body = response.json()
+    assert [c["title"] for c in body["conversations"]] == ["新对话"]
+    assert len(body["conversations"]) == 1
 
 
-def test_reading_another_users_conversation_is_forbidden(conversation_store) -> None:
+def test_reading_another_users_conversation_is_forbidden(conversation_store, monkeypatch) -> None:
     alice = conversation_store.create("alice")
 
-    handler, _ = make_api_handler(user=_user("bob"))
-    with pytest.raises(RequestError) as error:
-        handler._handle_conversation_detail(alice["id"])
+    client = make_client(monkeypatch, user=_user("bob"))
+    response = client.get(f"/api/conversations/{alice['id']}")
 
-    assert error.value.status == HTTPStatus.FORBIDDEN
-
-
-def test_reading_an_unknown_conversation_is_404(conversation_store) -> None:
-    handler, _ = make_api_handler(user=_user("alice"))
-
-    with pytest.raises(RequestError) as error:
-        handler._handle_conversation_detail("does-not-exist")
-
-    assert error.value.status == HTTPStatus.NOT_FOUND
+    assert response.status_code == HTTPStatus.FORBIDDEN
 
 
-def test_deleting_another_users_conversation_is_forbidden(conversation_store) -> None:
+def test_reading_an_unknown_conversation_is_404(conversation_store, monkeypatch) -> None:
+    client = make_client(monkeypatch, user=_user("alice"))
+
+    response = client.get("/api/conversations/does-not-exist")
+
+    assert response.status_code == HTTPStatus.NOT_FOUND
+
+
+def test_deleting_another_users_conversation_is_forbidden(conversation_store, monkeypatch) -> None:
     alice = conversation_store.create("alice")
 
-    handler, _ = make_api_handler(user=_user("bob"))
-    with pytest.raises(RequestError) as error:
-        handler._handle_conversation_delete(alice["id"])
+    client = make_client(monkeypatch, user=_user("bob"))
+    response = client.delete(f"/api/conversations/{alice['id']}")
 
-    assert error.value.status == HTTPStatus.FORBIDDEN
+    assert response.status_code == HTTPStatus.FORBIDDEN
 
 
 def test_creating_an_answer_job_for_another_users_conversation_is_forbidden(
     conversation_store, monkeypatch
 ) -> None:
+    from types import SimpleNamespace
+
     alice = conversation_store.create("alice")
     monkeypatch.setattr(
         "app.answer_jobs.get_answer_store",
-        lambda: pytest.fail("归属校验失败时不应创建任务"),
+        lambda: SimpleNamespace(create=lambda *a, **k: pytest.fail("归属校验失败时不应创建任务")),
     )
 
-    handler, _ = make_api_handler(
-        user=_user("bob"),
-        payload={"question": "试探", "conversation_id": alice["id"]},
+    client = make_client(monkeypatch, user=_user("bob"))
+    response = client.post(
+        "/api/answer-jobs", json={"question": "试探", "conversation_id": alice["id"]}
     )
 
-    with pytest.raises(RequestError) as error:
-        handler._handle_create_answer_job()
-
-    assert error.value.status == HTTPStatus.FORBIDDEN
+    assert response.status_code == HTTPStatus.FORBIDDEN
 
 
 def test_creating_an_answer_job_with_a_bad_conversation_id_type_is_rejected(
-    conversation_store,
+    conversation_store, monkeypatch
 ) -> None:
-    handler, _ = make_api_handler(
-        user=_user("alice"), payload={"question": "q", "conversation_id": 42}
+    client = make_client(monkeypatch, user=_user("alice"))
+    response = client.post(
+        "/api/answer-jobs", json={"question": "q", "conversation_id": 42}
     )
 
-    with pytest.raises(RequestError) as error:
-        handler._handle_create_answer_job()
-
-    assert error.value.status == HTTPStatus.BAD_REQUEST
+    assert response.status_code == HTTPStatus.BAD_REQUEST
+    assert response.json() == {"error": "conversation_id must be a string"}
 
 
 @pytest.mark.parametrize("value", [None, "", "bad model", 42, "x" * 129])
-def test_request_model_rejects_invalid_input(value):
-    handler, _ = make_api_handler()
+def test_request_model_rejects_invalid_input(value, monkeypatch):
+    monkeypatch.setattr("app.web.get_settings", lambda: Settings(_env_file=None))
     with pytest.raises(RequestError) as error:
-        handler._read_request_model({"llm_model": value})
+        _read_request_model({"llm_model": value}, None)
     assert error.value.status == HTTPStatus.BAD_REQUEST
 
 
 def test_request_model_preserves_existing_selection_permission(monkeypatch):
-    from app.config import Settings
-
     monkeypatch.setattr("app.web.get_settings", lambda: Settings(_env_file=None, llm_model="default"))
-    handler, _ = make_api_handler()
-    def deny():
+
+    def deny(request):
         raise RequestError(HTTPStatus.FORBIDDEN, "admin required")
-    handler._require_admin = deny
-    assert handler._read_request_model({}) is None
-    assert handler._read_request_model({"llm_model": "default"}) == "default"
+
+    monkeypatch.setattr("app.web._require_admin", deny)
+    assert _read_request_model({}, None) is None
+    assert _read_request_model({"llm_model": "default"}, None) == "default"
     with pytest.raises(RequestError) as error:
-        handler._read_request_model({"llm_model": "other"})
+        _read_request_model({"llm_model": "other"}, None)
     assert error.value.status == HTTPStatus.FORBIDDEN
 
 
 @pytest.mark.parametrize("kind", ["ask", "answer", "aggregate"])
 def test_request_model_reaches_each_execution_path_without_global_write(monkeypatch, kind):
     from types import SimpleNamespace
-    from app.config import Settings
 
     settings = Settings(_env_file=None, llm_model="default")
-    monkeypatch.setattr("app.web.get_settings", lambda: settings)
     observed = {}
+
     def create(*args, **kwargs):
         observed.update(kwargs)
         return {"id": "fake"}
+
     def answer(question, run_settings, **kwargs):
         observed["llm_model"] = run_settings.llm_model
         assert run_settings is not settings
         return {"answer": "mock", "retrieval_method": "vector"}
+
+    monkeypatch.setattr("app.web.get_settings", lambda: settings)
     monkeypatch.setattr("app.answer_jobs.get_answer_store", lambda: SimpleNamespace(create=create))
     monkeypatch.setattr("app.aggregate_jobs.get_aggregate_store", lambda: SimpleNamespace(create=create))
     monkeypatch.setattr("app.service.answer_question", answer)
-    handler, captured = make_api_handler(payload={"question": "mock", "llm_model": "conversation-model"})
-    handler._require_admin = lambda: None
-    getattr(handler, {"ask": "_handle_ask", "answer": "_handle_create_answer_job", "aggregate": "_handle_create_aggregate_job"}[kind])()
+
+    client = make_client(monkeypatch, settings=settings, user=_user("alice"))
+    response = client.post(
+        {"ask": "/api/ask", "answer": "/api/answer-jobs", "aggregate": "/api/aggregate-jobs"}[kind],
+        json={"question": "mock", "llm_model": "conversation-model"},
+    )
+
+    assert response.status_code in (200, 202)
     assert observed["llm_model"] == "conversation-model"
     assert settings.llm_model == "default"
-    assert captured["status"] in (200, 202)

@@ -1,5 +1,4 @@
 import app.system_stats as stats
-from app.web import WebRequestHandler
 
 
 class _FakePath:
@@ -115,14 +114,14 @@ def test_embedding_probe_failure(monkeypatch) -> None:
 def test_system_stats_endpoint() -> None:
     stats._stats_cache = None
     stats._embed_cache = None
-    handler = object.__new__(WebRequestHandler)
-    handler.captured = {}
-    handler._send_json = lambda payload, status=200: handler.captured.update(
-        payload=payload, status=status
-    )
-    WebRequestHandler._handle_system_stats(handler)
-    assert handler.captured["status"] == 200
-    payload = handler.captured["payload"]
+    from fastapi.testclient import TestClient
+
+    from app.web import app as web_app
+
+    client = TestClient(web_app)
+    response = client.get("/api/system-stats")
+    assert response.status_code == 200
+    payload = response.json()
     assert "cpu_load" in payload
     assert "memory" in payload
     assert "disk" in payload

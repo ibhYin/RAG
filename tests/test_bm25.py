@@ -1,16 +1,15 @@
 import json
-from threading import Thread
 from time import monotonic, sleep
-from urllib.request import Request, urlopen
 
 import chromadb
 import pytest
+from fastapi.testclient import TestClient
 from langchain_core.documents import Document
 
 from app.answer_jobs import AnswerJobStore
 from app.config import Settings
 from app.service import answer_question
-from app.web import RagWebServer, RequestError, WebRequestHandler
+from app.web import RequestError, _read_retrieval_params, app as web_app
 from rag.retriever import search_bm25
 from rag.vector_store import COLLECTION_NAME
 
@@ -79,17 +78,15 @@ def test_bm25_http_sync_and_async_skip_embeddings(tmp_path, monkeypatch):
     monkeypatch.setattr("app.web.get_settings", lambda: settings)
     store = AnswerJobStore(settings)
     monkeypatch.setattr("app.answer_jobs.get_answer_store", lambda: store)
-    server = RagWebServer(("127.0.0.1", 0), WebRequestHandler)
-    thread = Thread(target=server.serve_forever, daemon=True)
-    thread.start()
-    base_url = f"http://127.0.0.1:{server.server_port}"
+    client = TestClient(web_app)
 
     def request(path, payload=None):
-        body = json.dumps(payload).encode() if payload is not None else None
-        with urlopen(Request(base_url + path, data=body, headers={
-            "Content-Type": "application/json",
-        }), timeout=5) as response:
-            return json.load(response)
+        if payload is None:
+            response = client.get(path)
+        else:
+            response = client.post(path, json=payload)
+        assert 200 <= response.status_code < 300, response.text
+        return response.json()
 
     try:
         payload = {"question": "BM25", "retrieval_method": "bm25", "top_k": 1,
@@ -116,16 +113,13 @@ def test_bm25_http_sync_and_async_skip_embeddings(tmp_path, monkeypatch):
         settings.retrieval_method = "bm25"
         assert answer_question("BM25", settings)["vector_hits"] == sync["vector_hits"]
     finally:
-        server.shutdown()
-        server.server_close()
-        thread.join(timeout=5)
         store._executor.shutdown(wait=True)
 
 
 @pytest.mark.parametrize("method", [None, "", "semantic", 1, False, [], {}])
 def test_api_rejects_invalid_retrieval_method(method):
     with pytest.raises(RequestError) as error:
-        WebRequestHandler._read_retrieval_params({"retrieval_method": method})
+        _read_retrieval_params({"retrieval_method": method})
     assert error.value.status == 400
 
 
@@ -135,7 +129,7 @@ def test_retrieval_defaults_and_validation():
         Settings(_env_file=None, retrieval_method="semantic")
     with pytest.raises(ValueError, match="retrieval_method"):
         answer_question("test", Settings(_env_file=None), retrieval_method="semantic")
-    assert WebRequestHandler._read_retrieval_params({}) == {
+    assert _read_retrieval_params({}) == {
         "top_k": None,
         "similarity_threshold": None,
         "retrieval_method": None,
@@ -144,7 +138,7 @@ def test_retrieval_defaults_and_validation():
         "fusion_k": None,
         "fusion_alpha": None,
     }
-    assert WebRequestHandler._read_retrieval_params({
+    assert _read_retrieval_params({
         "retrieval_method": "bm25", "top_k": 20, "similarity_threshold": 0,
     }) == {
         "top_k": 20,

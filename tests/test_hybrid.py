@@ -8,7 +8,7 @@ from langchain_core.documents import Document
 
 from app.config import Settings
 from app.service import answer_question, retrieve_question
-from app.web import RequestError, WebRequestHandler
+from app.web import RequestError, _read_retrieval_params
 from rag.bm25_index import rebuild_bm25_index
 from rag.retriever import (
     build_vector_hits,
@@ -152,12 +152,12 @@ def test_settings_candidate_pool_validation():
 
 
 def test_api_candidate_pool_validation():
-    assert WebRequestHandler._read_retrieval_params({"candidate_pool": 50})[
+    assert _read_retrieval_params({"candidate_pool": 50})[
         "candidate_pool"
     ] == 50
     for bad in (10, 501, "50", True, 1.5):
         with pytest.raises(RequestError):
-            WebRequestHandler._read_retrieval_params({"candidate_pool": bad})
+            _read_retrieval_params({"candidate_pool": bad})
 
 
 # --- weighted fusion ------------------------------------------------------
@@ -573,7 +573,7 @@ def test_settings_fusion_defaults_and_validation():
 
 
 def test_api_fusion_param_validation():
-    params = WebRequestHandler._read_retrieval_params(
+    params = _read_retrieval_params(
         {"fusion_method": "weighted", "fusion_k": 30, "fusion_alpha": 0.7}
     )
     assert params["fusion_method"] == "weighted"
@@ -584,4 +584,4 @@ def test_api_fusion_param_validation():
                 {"fusion_k": "30"}, {"fusion_alpha": -0.1}, {"fusion_alpha": 1.1},
                 {"fusion_alpha": "0.5"}):
         with pytest.raises(RequestError):
-            WebRequestHandler._read_retrieval_params(bad)
+            _read_retrieval_params(bad)

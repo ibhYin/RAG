@@ -1,10 +1,11 @@
 import json
 
 import pytest
+from fastapi.testclient import TestClient
 
 from app.config import Settings
 from app.preferences import read_preferences, save_preferences
-from app.web import WebRequestHandler
+from app.web import app as web_app
 
 
 def test_preferences_defaults_and_account_persistence(tmp_path, monkeypatch):
@@ -53,13 +54,14 @@ def test_corrupt_preferences_are_not_overwritten(tmp_path, monkeypatch):
 
 def test_rerank_config_validation_and_secret_view(monkeypatch):
     from app.config import endpoint_credentials, rerank_base_url, rerank_endpoint_url, runtime_config_view
+    from app.web import _read_config_updates
     settings = Settings(_env_file=None, rerank_api_key="fake-private-secret")
     monkeypatch.setattr("app.config.get_settings", lambda: settings)
     view = runtime_config_view()
     assert view["rerank_api_key_set"] is True
     assert "fake-private-secret" not in json.dumps(view)
-    assert WebRequestHandler._read_config_updates({"rerank_api_key": ""}) == {}
-    assert WebRequestHandler._read_config_updates({"rerank_enabled": False}) == {"rerank_enabled": "false"}
+    assert _read_config_updates({"rerank_api_key": ""}) == {}
+    assert _read_config_updates({"rerank_enabled": False}) == {"rerank_enabled": "false"}
     assert endpoint_credentials("rerank") == (settings.rerank_url, "fake-private-secret")
     assert rerank_base_url("https://api.siliconflow.cn/v1/rerank") == "https://api.siliconflow.cn/v1"
     assert rerank_base_url("https://api.siliconflow.cn/v1/") == "https://api.siliconflow.cn/v1"
@@ -77,12 +79,10 @@ def test_rerank_test_endpoint_returns_diagnostic_without_candidates(monkeypatch)
         "status": "degraded", "reason": "fallback", "error_message": "timeout",
         "candidates": [{"text": "must not leave the server"}],
     }))
-    result = {}
-    handler = object.__new__(WebRequestHandler)
-    handler._require_admin = lambda: None
-    handler._send_json = result.update
-    handler._handle_rerank_test()
-    assert result["status"] == "degraded" and "candidates" not in result
+    client = TestClient(web_app)
+    response = client.post("/api/rerank/test")
+    body = response.json()
+    assert body["status"] == "degraded" and "candidates" not in body
 
 
 def test_rerank_model_catalog_accepts_base_url_and_filters_models(monkeypatch):
@@ -95,30 +95,31 @@ def test_rerank_model_catalog_accepts_base_url_and_filters_models(monkeypatch):
             {"id": "BAAI/bge-reranker-v2-m3"}, {"id": "Qwen/Qwen3-Embedding-8B"},
         ], "error": ""}
     monkeypatch.setattr("app.model_catalog.list_models", list_models)
-    result = {}
-    handler = object.__new__(WebRequestHandler)
-    handler._require_admin = lambda: None
-    handler._read_json = lambda: {"target": "rerank", "base_url": "https://api.siliconflow.cn/v1", "api_key": "fake"}
-    handler._send_json = result.update
-    handler._handle_list_models()
+    client = TestClient(web_app)
+    response = client.post("/api/models", json={"target": "rerank", "base_url": "https://api.siliconflow.cn/v1", "api_key": "fake"})
+    body = response.json()
     assert captured == {"base_url": "https://api.siliconflow.cn/v1", "api_key": "fake"}
-    assert [model["id"] for model in result["models"]] == ["BAAI/bge-reranker-v2-m3"]
+    assert [model["id"] for model in body["models"]] == ["BAAI/bge-reranker-v2-m3"]
 
 
 def test_preferences_api_scopes_by_authenticated_identity(monkeypatch):
     from app.access import UserContext
     settings = Settings(_env_file=None)
     monkeypatch.setattr("app.web.get_settings", lambda: settings)
-    handler = object.__new__(WebRequestHandler)
-    result = {}
-    handler._current_user = lambda *a: UserContext("alice", frozenset({"public"}))
-    handler._read_json = lambda: {"rerank_pool_size": 90}
-    handler._send_json = result.update
-    handler._handle_preferences(update=True)
-    assert result["rerank_pool_size"] == 90
-    handler._current_user = lambda *a: UserContext("bob", frozenset({"public"}))
-    handler._handle_preferences()
-    assert result["rerank_pool_size"] == 50
+    client = TestClient(web_app)
+    client.headers["X-Test-User"] = "alice"
+    monkeypatch.setattr(
+        "app.web._current_user",
+        lambda request, settings=None: UserContext("alice", frozenset({"public"})),
+    )
+    response = client.post("/api/preferences", json={"rerank_pool_size": 90})
+    assert response.json()["rerank_pool_size"] == 90
+    monkeypatch.setattr(
+        "app.web._current_user",
+        lambda request, settings=None: UserContext("bob", frozenset({"public"})),
+    )
+    response = client.get("/api/preferences")
+    assert response.json()["rerank_pool_size"] == 50
 
 
 def test_answer_request_uses_saved_preferences_and_per_request_overrides(monkeypatch):
@@ -132,17 +133,18 @@ def test_answer_request_uses_saved_preferences_and_per_request_overrides(monkeyp
         captured.update(kwargs)
         return {"id": "mock"}
     monkeypatch.setattr("app.answer_jobs.get_answer_store", lambda: SimpleNamespace(create=create))
-    handler = object.__new__(WebRequestHandler)
-    user = UserContext("alice", frozenset({"public"}))
-    handler._current_user = lambda *a: user
+    monkeypatch.setattr(
+        "app.web._current_user",
+        lambda request, settings=None: UserContext("alice", frozenset({"public"})),
+    )
+    client = TestClient(web_app)
     payload = {"question": "mock question"}
-    handler._read_json = lambda: payload
-    handler._send_json = lambda *a, **kw: None
-    handler._handle_create_answer_job()
+    response = client.post("/api/answer-jobs", json=payload)
+    assert response.status_code == 202
     assert captured["rerank_options"]["rerank_enabled"] is True
     assert captured["rerank_options"]["rerank_pool_size"] == 70
-    payload["rerank_enabled"] = False
-    handler._handle_create_answer_job()
+    response = client.post("/api/answer-jobs", json={**payload, "rerank_enabled": False})
+    assert response.status_code == 202
     assert captured["rerank_options"]["rerank_enabled"] is False
     assert read_preferences("alice", settings)["rerank_enabled"] is True
     assert settings.rerank_enabled is False
