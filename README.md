@@ -2,7 +2,7 @@
 
 一个面向中文文档的单人 RAG 演示项目：从导入、解析、切片和检索，到带原文引用的多轮问答，再到索引维护与检索评估。重点是把数据来源、任务状态和失败处理做清楚，方便复现和讲解。
 
-**实现边界：**Python 标准库 Web 服务 + LangChain + Chroma + SQLite FTS5/BM25 + 原生 JavaScript。主 Web 后端尚未迁移 FastAPI；可选本地向量服务使用 FastAPI/Uvicorn。混合检索使用向量与全库 BM25 双路并行召回，任一路失败时显式降级并保留脱敏诊断。当前没有 LangGraph 编排或 Dockerfile/Compose，不把计划当成已实现功能。
+**实现边界：**FastAPI/Uvicorn + LangChain + Chroma + SQLite FTS5/BM25 + 原生 JavaScript。主 Web 后端已迁移 FastAPI（单 worker：上传任务、登录限流与运行时配置都是进程内状态，不支持多进程部署）；可选本地向量服务同样使用 FastAPI/Uvicorn。混合检索使用向量与全库 BM25 双路并行召回，任一路失败时显式降级并保留脱敏诊断。当前没有 LangGraph 编排或 Dockerfile/Compose，不把计划当成已实现功能。
 
 ## 可以展示什么
 
@@ -203,7 +203,7 @@ node tests/test_settings_sections.cjs
 ## 目录与部署
 
 ```text
-app/                     CLI、标准库 HTTP 服务、后台任务、权限与评估
+app/                     CLI、FastAPI Web 服务、后台任务、权限与评估
 app/web_static/          原生 HTML/CSS/ES 模块，无前端构建步骤
 rag/                     加载、缓存、切片、Chroma、BM25 与检索
 chains/                  LangChain Prompt、回答/改写/聚合调用
@@ -215,7 +215,7 @@ data/                    本机数据说明及被忽略的运行数据
 docs/                    被忽略的临时协作记录，不作为发布文档
 ```
 
-[部署模板](deploy/) 展示 Linux systemd 管理 Web/可选向量服务以及 Nginx 反向代理，配置中的域名/IP 为占位符，不能直接当作已验证部署。`requirements-server.txt` 和 `requirements-embedding.txt` 是特定环境/独立向量服务的依赖；常规本地运行使用 `requirements.txt`。可选向量服务的 FastAPI/Uvicorn 不等于主 Web 后端已经迁移，Docker 容器化也尚未实现。
+[部署模板](deploy/) 展示 Linux systemd 管理 Web/可选向量服务以及 Nginx 反向代理，配置中的域名/IP 为占位符，不能直接当作已验证部署。`requirements-server.txt` 和 `requirements-embedding.txt` 是特定环境/独立向量服务的依赖；常规本地运行使用 `requirements.txt`。主 Web 后端与可选向量服务都使用 FastAPI/Uvicorn，主服务以单 worker 运行（进程内任务状态、登录限流与运行时配置），Docker 容器化也尚未实现。
 
 macOS 的 `scripts/start_web.command` 会自动打开 Chrome；只需启动后端时使用上文 CLI 命令。脚本不属于自动检查的执行范围。
 
