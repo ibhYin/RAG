@@ -1,4 +1,4 @@
-# DocuMind · 可追溯的本地 RAG 知识库
+# RAG · 可追溯的本地知识库
 
 一个面向中文文档的单人 RAG 演示项目：从导入、解析、切片和检索，到带原文引用的多轮问答，再到索引维护与检索评估。重点是把数据来源、任务状态和失败处理做清楚，方便复现和讲解。
 
@@ -53,8 +53,8 @@ flowchart TD
 要求 macOS 或 Linux（POSIX），Python 3.10+，索引维护需系统提供 `lsof`；前端检查另需 Node.js。从**全新克隆**开始，避免把示例配置覆盖到已有知识库。
 
 ```sh
-git clone https://github.com/ibhYin/BM25_VectorDB_RAG.git
-cd BM25_VectorDB_RAG
+git clone https://github.com/ibhYin/RAG.git
+cd RAG
 python3 -m venv .venv
 source .venv/bin/activate
 python -m pip install -r requirements.txt
