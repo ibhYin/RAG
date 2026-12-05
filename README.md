@@ -22,6 +22,23 @@
 
 ## 核心流程
 
+<a href="assets/ingestion-pipeline-light.svg">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/ingestion-pipeline-dark.svg">
+    <img src="assets/ingestion-pipeline-light.svg" alt="文档入库链路：从多格式文档到 Chroma 向量库与 BM25 索引的六层处理与存储落点">
+  </picture>
+</a>
+
+<a href="assets/query-pipeline-light.svg">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/query-pipeline-dark.svg">
+    <img src="assets/query-pipeline-light.svg" alt="问答检索链路：从问题输入到带引用答案输出的八层处理与降级路径">
+  </picture>
+</a>
+
+<details>
+<summary>文字版流程图（Mermaid）</summary>
+
 ```mermaid
 flowchart TD
     D[文件 / 文件夹] --> P[文本解析 / 可选 MinerU 或 ASR]
@@ -45,6 +62,8 @@ flowchart TD
     E --> L[LangChain Prompt + Chat 模型]
     L --> A[答案 + 可定位原文引用]
 ```
+
+</details>
 
 后台重建复用当前文档清单，在新版本内完成向量、BM25、模型清单、数量检查及评测重新锚定，再一次原子提交生效路径与配套配置。保存目标模型后，旧索引模型不一致时向量路会失败；混合检索可降级为 BM25，但页面会持续显示降级原因和排查建议，管理读取继续可用，禁止混用向量。
 
