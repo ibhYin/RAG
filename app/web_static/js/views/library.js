@@ -17,6 +17,7 @@ import {
   showToast,
   state,
   uploadsToStaging,
+  isGuest,
 } from "../core.js";
 
 const el = {
@@ -36,6 +37,7 @@ const el = {
   chooseFolderButton: document.querySelector("#choose-folder-button"),
   uploadPermission: document.querySelector("#upload-permission"),
   uploadLimit: document.querySelector("#upload-limit"),
+  uploadPanel: document.querySelector("#upload-panel"),
 
   jobList: document.querySelector("#job-list"),
   queueSummary: document.querySelector("#queue-summary"),
@@ -97,6 +99,8 @@ function renderStats() {
 // --- upload ---------------------------------------------------------------
 
 function renderUploadPermission() {
+  // 访客看不到上传区（服务端同样拒绝，这里是界面层隐藏）。
+  el.uploadPanel.hidden = isGuest();
   const staged = uploadsToStaging();
   el.uploadPermission.hidden = !staged;
   el.uploadPermission.classList.toggle("info", staged);

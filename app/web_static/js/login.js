@@ -17,9 +17,13 @@ function setStatus(text, variant = "error") {
 async function checkExistingSession() {
   try {
     const response = await fetch("/api/me");
-    if (response.ok) location.replace("/");
+    if (!response.ok) return;
+    const payload = await response.json();
+    // 访客身份不算已登录：留在登录页，否则管理员永远进不了登录表单。
+    if (payload.guest) return;
+    location.replace("/");
   } catch (_) {
-    // Login page remains usable when this check cannot complete.
+    // Login page usable when this check cannot complete.
   }
 }
 

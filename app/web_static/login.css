@@ -388,3 +388,12 @@ input:user-invalid {
     transition-duration: 0.01ms !important;
   }
 }
+
+.guest-entry a {
+  color: var(--brand);
+  text-decoration: none;
+}
+
+.guest-entry a:hover {
+  text-decoration: underline;
+}

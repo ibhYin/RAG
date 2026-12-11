@@ -243,7 +243,7 @@ export const router = {
   },
 };
 
-// --- identity -------------------------------------------------------------
+// --- identity ---------------------------------------------------------------
 
 // Open mode (no policy configured) behaves like an admin; a logged-in
 // non-admin gets the read-only experience.
@@ -255,6 +255,11 @@ export function uploadsToStaging() {
   return Boolean(state.identity.user) && !state.identity.isAdmin;
 }
 
+// 访客模式：未登录的只读身份。能问答/浏览，不能上传和管理。
+export function isGuest() {
+  return Boolean(state.identity.isGuest);
+}
+
 export async function loadIdentity() {
   try {
     const payload = await requestJson("/api/me");
@@ -262,9 +267,10 @@ export async function loadIdentity() {
       user: payload.user,
       users: payload.users || [],
       isAdmin: Boolean(payload.is_admin),
+      isGuest: Boolean(payload.guest),
     };
   } catch (_) {
-    state.identity = { user: null, users: [], isAdmin: false };
+    state.identity = { user: null, users: [], isAdmin: false, isGuest: false };
   }
   renderUserSwitcher();
   renderNavGating();
@@ -279,8 +285,7 @@ const ADMIN_PAGES = ["settings", "audit", "eval", "users"];
 
 function renderNavGating() {
   const allowed = canConfigure();
-  document.querySelector("#management-menu").hidden = !allowed;
-  const links = {
+  document.querySelector("#management-menu").hidden = !allowed;  const links = {
     settings: el.navSettings,
     audit: el.navAudit,
     eval: el.navEval,
@@ -300,10 +305,11 @@ function renderNavGating() {
 }
 
 function renderUserSwitcher() {
-  const { user, users } = state.identity;
+  const { user, users, isGuest } = state.identity;
+  // 访客也显示身份入口（菜单里有「管理员登录」），便于分享链接的接收者找到登录页。
   el.userSwitcher.hidden = !user;
   if (!user) return;
-  el.userLabel.textContent = user;
+  el.userLabel.textContent = isGuest ? "访客" : user;
   el.userMenu.replaceChildren();
   const title = document.createElement("div");
   title.className = "menu-title";
@@ -315,16 +321,32 @@ function renderUserSwitcher() {
   identity.className = "menu-item current";
   identity.setAttribute("role", "menuitem");
   const name = document.createElement("span");
-  name.textContent = `✓ ${current.id}`;
+  name.textContent = `✓ ${isGuest ? "访客（只读）" : current.id}`;
   const groups = document.createElement("span");
   groups.className = "groups";
-  groups.textContent = (current.groups || []).join(", ") || "无组";
+  groups.textContent = isGuest ? "public" : (current.groups || []).join(", ") || "无组";
   identity.append(name, groups);
   el.userMenu.append(identity);
 
   const divider = document.createElement("div");
   divider.className = "menu-divider";
   el.userMenu.append(divider);
+
+  if (isGuest) {
+    // 访客菜单：引导到登录页（管理员入口），没有「退出」语义。
+    const login = document.createElement("button");
+    login.type = "button";
+    login.className = "menu-item";
+    login.setAttribute("role", "menuitem");
+    login.textContent = "管理员登录";
+    login.addEventListener("click", () => {
+      el.userMenu.hidden = true;
+      el.userButton.setAttribute("aria-expanded", "false");
+      location.assign("/login");
+    });
+    el.userMenu.append(login);
+    return;
+  }
 
   const logout = document.createElement("button");
   logout.type = "button";

@@ -49,6 +49,59 @@ LOGIN_FAILURE_LIMIT = 8
 _login_failures: dict[str, list[float]] = {}
 _login_failures_lock = Lock()
 
+# 访客问答限流：滑动窗口按 IP 计数，另有全局日配额兜底（进程内状态，单 worker 硬约束）。
+# ponytail: 常量写死；需要运营可调时再提升为 Settings 字段。
+GUEST_ASK_WINDOW = 60
+GUEST_ASK_PER_WINDOW = 5
+GUEST_ASK_DAILY_LIMIT = 200
+GUEST_QUESTION_MAX_LENGTH = 1000
+_guest_ask_window: dict[str, list[float]] = {}
+_guest_ask_day: dict[str, int] = {"day": "", "count": 0}
+_guest_ask_lock = Lock()
+
+GUEST_USER_ID = "guest"
+
+
+def _reject_guest(user: UserContext | None, action: str) -> None:
+    """写操作统一入口：访客模式下 guest 一律 403。
+
+    管理端点靠 get_admin_user 天然拒绝 guest；这里补的是普通用户可用的
+    写端点（上传、聚合统计、改偏好之外的写操作）。
+    """
+
+    if user is not None and user.user_id == GUEST_USER_ID:
+        raise RequestError(HTTPStatus.FORBIDDEN, f"访客不能{action}，请登录后操作")
+
+
+def _guest_ask_rate_limited(request: Request) -> None:
+    """访客问答限流：滑动窗口按 IP + 全局日配额，写法复用登录失败窗口。
+
+    ponytail: 键取 request.client.host——uvicorn 默认只信任 127.0.0.1 代理的
+    X-Forwarded-For，nginx 反代架构下即为真实客户端 IP；无代理直连时是直连地址。
+    """
+
+    client_ip = request.client.host if request.client else "unknown"
+    now = time.monotonic()
+    today = time.strftime("%Y-%m-%d")
+    with _guest_ask_lock:
+        # 滑动窗口
+        stamps = [s for s in _guest_ask_window.get(client_ip, []) if now - s < GUEST_ASK_WINDOW]
+        if len(stamps) >= GUEST_ASK_PER_WINDOW:
+            retry_after = max(1, int(GUEST_ASK_WINDOW - (now - stamps[0])))
+            raise RequestError(
+                HTTPStatus.TOO_MANY_REQUESTS,
+                f"提问太频繁，请 {retry_after} 秒后再试",
+            )
+        # 全局日配额（跨日重置）
+        if _guest_ask_day["day"] != today:
+            _guest_ask_day["day"] = today
+            _guest_ask_day["count"] = 0
+        if _guest_ask_day["count"] >= GUEST_ASK_DAILY_LIMIT:
+            raise RequestError(HTTPStatus.TOO_MANY_REQUESTS, "今日访客提问已达上限，请明日再试")
+        stamps.append(now)
+        _guest_ask_window[client_ip] = stamps
+        _guest_ask_day["count"] += 1
+
 DEFAULT_KS = (1, 3, 5)
 
 
@@ -493,10 +546,17 @@ def _current_user(request: Request, settings) -> UserContext | None:
         return None
     user_id = _session_user_id(request, settings)
     if not user_id:
+        # 访客模式：无有效会话时降级为只读 guest 身份，走同一条权限链
+        # （public 组 → 只能看到未指派组的文档/知识库），管理端点因非 admin 被 403。
+        if settings.web_guest_mode:
+            return UserContext(GUEST_USER_ID, frozenset({PUBLIC_GROUP}))
         raise RequestError(HTTPStatus.UNAUTHORIZED, "Authenticated user is required")
     try:
         return policy.user_context(user_id)
     except PermissionError as exc:
+        # 会话有效但用户已被移除：访客模式降级为 guest，避免 401 循环打断演示。
+        if settings.web_guest_mode:
+            return UserContext(GUEST_USER_ID, frozenset({PUBLIC_GROUP}))
         raise RequestError(HTTPStatus.UNAUTHORIZED, str(exc)) from exc
 
 
@@ -694,14 +754,29 @@ async def _unhandled_error_handler(request: Request, exc: Exception) -> JSONResp
 def index_page(request: Request) -> Response:
     settings = get_settings()
     policy = load_access_policy(settings.access_policy_file)
-    if policy is not None and not _session_user_id(request, settings):
+    # 访客模式下匿名请求直接进工作台（以 guest 身份浏览），不再跳登录页。
+    if policy is not None and not settings.web_guest_mode and not _session_user_id(request, settings):
         return RedirectResponse("/login", status_code=HTTPStatus.SEE_OTHER)
     return _serve_static(STATIC_DIR / "index.html", "text/html; charset=utf-8")
 
 
+GUEST_LOGIN_LINK = (
+    '<p class="support-note guest-entry">'
+    '<a href="/">先逛逛 · 以访客身份浏览（只读）</a></p>'
+)
+
+
 @app.get("/login", include_in_schema=False)
 def login_page() -> Response:
-    return _serve_static(STATIC_DIR / "login.html", "text/html; charset=utf-8")
+    html = (STATIC_DIR / "login.html").read_text(encoding="utf-8")
+    # 访客模式开启时给登出/误入的用户一个回工作台的入口；关闭时登录页原样。
+    # ponytail: 单占位符字符串替换，不为此引入模板引擎。
+    marker = "<!-- GUEST_LINK -->"
+    replacement = GUEST_LOGIN_LINK if get_settings().web_guest_mode else ""
+    return Response(
+        content=html.replace(marker, replacement),
+        media_type="text/html; charset=utf-8",
+    )
 
 
 @app.get("/logout", include_in_schema=False)
@@ -792,10 +867,15 @@ def me(request: Request) -> JSONResponse:
 
     user_id = _session_user_id(request, settings)
     if not user_id:
+        # 访客模式：匿名请求返回 guest 身份（前端据此显示访客态与登录入口）。
+        if settings.web_guest_mode:
+            return _json({"user": GUEST_USER_ID, "users": [], "is_admin": False, "guest": True})
         raise RequestError(HTTPStatus.UNAUTHORIZED, "Authenticated user is required")
     try:
         user = policy.user_context(user_id)
     except PermissionError as exc:
+        if settings.web_guest_mode:
+            return _json({"user": GUEST_USER_ID, "users": [], "is_admin": False, "guest": True})
         raise RequestError(HTTPStatus.UNAUTHORIZED, str(exc)) from exc
 
     # Basic Auth identities are managed by the proxy; do not offer in-app
@@ -997,6 +1077,14 @@ def ask(
 
     if not question:
         raise RequestError(HTTPStatus.BAD_REQUEST, "Question is required")
+    # 访客问答有额外的频率与长度约束（公网开放下控制 API 调用费敞口）。
+    if user is not None and user.user_id == GUEST_USER_ID:
+        _guest_ask_rate_limited(request)
+        if len(question) > GUEST_QUESTION_MAX_LENGTH:
+            raise RequestError(
+                HTTPStatus.BAD_REQUEST,
+                f"问题过长（访客上限 {GUEST_QUESTION_MAX_LENGTH} 字）",
+            )
 
     params = _read_retrieval_params(payload)
     model = _read_request_model(payload, request)
@@ -1041,6 +1129,17 @@ def create_answer_job(
     question_value = payload.get("question", "")
     if not isinstance(question_value, str):
         raise RequestError(HTTPStatus.BAD_REQUEST, "question must be a string")
+    question = question_value.strip()
+    if not question:
+        raise RequestError(HTTPStatus.BAD_REQUEST, "Question is required")
+    # 与 /api/ask 相同的访客约束（异步任务同样是真实 LLM 调用，一样要限流）。
+    if user is not None and user.user_id == GUEST_USER_ID:
+        _guest_ask_rate_limited(request)
+        if len(question) > GUEST_QUESTION_MAX_LENGTH:
+            raise RequestError(
+                HTTPStatus.BAD_REQUEST,
+                f"问题过长（访客上限 {GUEST_QUESTION_MAX_LENGTH} 字）",
+            )
 
     conversation_id = payload.get("conversation_id")
     if conversation_id is not None:
@@ -1102,6 +1201,7 @@ def create_aggregate_job(
 ) -> JSONResponse:
     from app.aggregate_jobs import get_aggregate_store
 
+    _reject_guest(user, "运行聚合统计")
     settings = get_settings()
     question_value = payload.get("question", "")
     if not isinstance(question_value, str):
@@ -1207,6 +1307,7 @@ def conversation_delete(
 ) -> JSONResponse:
     from app.conversations import get_conversation_store, owner_of
 
+    _reject_guest(user, "删除对话")
     conversation_id = conversation_id.strip()
     if not conversation_id:
         raise RequestError(HTTPStatus.BAD_REQUEST, "conversation_id is required")
@@ -1302,10 +1403,13 @@ def document_delete_batch(
 
 
 @app.post("/api/documents/upload")
-async def document_upload(request: Request) -> JSONResponse:
+async def document_upload(
+    request: Request, user: UserContext | None = Depends(get_current_user)
+) -> JSONResponse:
     from app import audit
     from app.uploads import get_upload_store
 
+    _reject_guest(user, "上传文档")
     settings = get_settings()
     # 认证/权限失败不算一次文档写入尝试，不写进向量库审计。拿到身份之后发生的
     # 请求解析、入队、暂存错误才是「上传失败」。

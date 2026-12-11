@@ -55,6 +55,7 @@ const context = vm.createContext({
   emit() {},
   showToast() {},
   uploadsToStaging: () => false,
+  isGuest: () => false,
   renderListError(_element, message) { throw new Error(message); },
   setTimeout(callback, delay) {
     timers.set(++timerId, { callback, delay });

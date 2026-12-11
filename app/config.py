@@ -72,6 +72,9 @@ class Settings(BaseSettings):
     knowledge_base_id: str = "default"
     access_policy_file: Path = Path("config/access_policy.json")
     web_auth_file: Path = Path("config/web_auth.json")
+    # 访客模式：启用后未登录请求以只读 guest 身份访问（问答/浏览），管理仍需登录。
+    # ponytail: 只做 env 开关不进设置页 UI；需要时在设置页加一节并写 runtime_config。
+    web_guest_mode: bool = False
 
     data_dir: Path = Path("data/raw")
     chroma_persist_dir: Path = Path(".chroma")
