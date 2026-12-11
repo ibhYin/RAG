@@ -17,7 +17,8 @@ logger = logging.getLogger(__name__)
 # "condense" 排在最前：dict 顺序即前端渲染顺序。没有历史时后端会报 skipped，
 # 前端对 skipped 已有「已跳过 / -」的展示，不需要动态增删阶段。
 # "system" 是系统问答专用通道（格式/模型/版本/知识库清单），命中时其余阶段报 skipped。
-STAGES = ("condense", "system", "encode", "vector_search", "rerank", "answer")
+# "self_query" 是自查询条件提取（问题针对哪家公司），未识别到公司时报 skipped。
+STAGES = ("condense", "self_query", "system", "encode", "vector_search", "rerank", "answer")
 
 
 def utc_now() -> str:
@@ -148,6 +149,10 @@ class AnswerJobStore:
                     job["vector_hits"] = list(detail.pop("vector_hits"))
                 if stage in ("vector_search", "rerank"):
                     detail["task_id"] = job_id
+                # 自查询回退说明：不是阶段状态，只是要在模型输出之前进入答案流。
+                if stage == "answer" and status == "notice":
+                    job["answer"] += str(detail.get("notice") or "")
+                    return
                 stage_state = job["stages"][stage]
                 stage_state["status"] = status
                 stage_state["detail"] = detail

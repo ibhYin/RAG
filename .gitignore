@@ -20,6 +20,8 @@ data/vector_audit.jsonl
 data/pending/
 .playwright-cli/
 .claude/
+.superpowers/
+.zcode/
 config/access_policy.json
 config/runtime_config.json
 config/web_auth.json

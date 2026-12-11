@@ -49,3 +49,30 @@ CONDENSE_PROMPT = ChatPromptTemplate.from_messages(
         ),
     ]
 )
+
+
+# 自查询条件提取：判断问题是否在问某一家公司的事。只允许返回清单内的公司名，
+# 模型输出在 answer_chain.extract_company_filter 里与索引公司清单二次核对。
+SELF_QUERY_PROMPT = ChatPromptTemplate.from_messages(
+    [
+        (
+            "system",
+            "你是一个检索条件提取助手。给定知识库中存在的一组公司名，判断用户问题"
+            "是否在问其中某一家公司的事（包括简称、别指，如「牧原」指「牧原股份」）。"
+            "如果问题明显针对其中一家公司，只输出该公司名本身；"
+            "如果问题不针对任何一家、泛指全部、或提到清单外的公司，只输出：无。"
+            "不要解释、不要加引号或前缀。",
+        ),
+        (
+            "human",
+            """
+公司名清单：
+{companies}
+
+问题：{question}
+
+提到的公司名：
+""".strip(),
+        ),
+    ]
+)

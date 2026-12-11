@@ -567,6 +567,8 @@ def maintain_indexes(
     migrate_legacy: bool = typer.Option(False, "--migrate-legacy", help="Offline migration of the active root index; stop the web server first."),
     failed_job: str = typer.Option("", "--failed-job", help="Explicit failed rebuild job ID for legacy candidate reconciliation."),
     legacy_candidate: Path | None = typer.Option(None, "--legacy-candidate", help="Explicit legacy directory, paired with --failed-job after manual verification."),
+    backfill_company: bool = typer.Option(False, "--backfill-company", help="Preview which documents would get a company field for self-query (metadata only)."),
+    apply_backfill: bool = typer.Option(False, "--apply-backfill", help="With --backfill-company: write the company field. Stops the web server first."),
 ) -> None:
     from app import indexes
     from app.uploads import get_upload_store
@@ -574,6 +576,8 @@ def maintain_indexes(
 
     if bool(failed_job) != bool(legacy_candidate):
         raise typer.BadParameter("--failed-job 与 --legacy-candidate 必须一起指定")
+    if apply_backfill and not backfill_company:
+        raise typer.BadParameter("--apply-backfill 必须与 --backfill-company 一起使用")
     settings = get_settings()
     try:
         with vector_store.index_directory_lock(vector_store.INDEX_ROOT / ".service", exclusive=True):
@@ -587,6 +591,9 @@ def maintain_indexes(
                 if legacy_candidate:
                     console.print(indexes.adopt_failed_candidate(settings, store._jobs, store._save_locked, failed_job, legacy_candidate))
                 store.maintain_indexes()
+                if backfill_company:
+                    from app.service import backfill_company as run_backfill
+                    console.print(run_backfill(settings, apply=apply_backfill))
                 warnings = [j for j in store.snapshot() if j.get("cleanup_status") == "pending" or j.get("retirement_warning")]
                 console.print(f"索引维护完成；待处理 {len(warnings)} 项（原因保存在任务记录中）。")
             finally:

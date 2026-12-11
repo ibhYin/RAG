@@ -46,6 +46,8 @@ def ensure_document_metadata(
         document.metadata.setdefault("title", build_title(source))
         document.metadata.setdefault("created_at", "")
         document.metadata.setdefault("source", source)
+        # 自查询过滤字段：从「代码_年份_公司」标题提取；不匹配时留空。
+        document.metadata.setdefault("company", extract_company(build_title(source)))
         document_access_metadata(document.metadata, knowledge_base_id, access_policy)
 
     return documents
@@ -62,6 +64,24 @@ def build_doc_id(source: str) -> str:
 def build_title(source: str) -> str:
     source_path = Path(source)
     return source_path.stem or source
+
+
+def extract_company(title: str) -> str:
+    """从「代码_年份_公司」格式的标题里取公司名；不匹配返回空串。
+
+    语料标题形如 002626_2019_金达威；不符合该格式（示例文档、测试夹具）返回空，
+    查询侧对空 company 的文档不做筛选。
+    """
+    parts = str(title or "").split("_")
+    if len(parts) != 3:
+        return ""
+    code, year, name = parts
+    # 首段限定为 6 位股票代码：否则「2023_2024_年度报告」这类标题会被误判成公司。
+    if not (len(code) == 6 and code.isdigit()
+            and len(year) == 4 and year.isdigit() and 1900 <= int(year) <= 2100
+            and name and not name.isdigit()):
+        return ""
+    return name
 
 
 def split_documents(

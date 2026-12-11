@@ -465,6 +465,55 @@ def set_document_access_group(
     return len(ids)
 
 
+def set_document_company(
+    doc_ids: list[str],
+    company: str,
+    persist_dir: Path,
+    embedding_model: str,
+    embedding_api_key: str = "",
+    embedding_base_url: str = "",
+    knowledge_base_id: str | None = None,
+) -> int:
+    """给这些文档的全部切片补写 company 元数据；不触碰向量。
+
+    与 `set_document_access_group` 同一套做法：先读现有元数据、合并后批量
+    `update`，向量与正文原样保留。用于自查询过滤字段的存量补写。
+    """
+
+    unique_ids = sorted({doc_id for doc_id in doc_ids if doc_id})
+    if not unique_ids:
+        return 0
+    clean_company = str(company).strip()
+    if not clean_company:
+        raise ValueError("company must be non-empty")
+
+    vector_store = get_vector_store(
+        persist_dir,
+        read_index_embedding_model(persist_dir) or embedding_model,
+        embedding_api_key,
+        embedding_base_url,
+        metadata_only=True,
+    )
+    where: dict[str, object] = {"doc_id": {"$in": unique_ids}}
+    if knowledge_base_id:
+        where = {"$and": [where, {"knowledge_base_id": knowledge_base_id}]}
+
+    existing = vector_store.get(where=where, include=["metadatas"])
+    ids = list(existing.get("ids", []) or [])
+    metadatas = list(existing.get("metadatas", []) or [])
+    if not ids:
+        return 0
+
+    updated = [dict(metadata or {}, company=clean_company) for metadata in metadatas]
+    batch_size = max(1, CHROMA_WRITE_BATCH_SIZE)
+    for start in range(0, len(ids), batch_size):
+        vector_store._collection.update(
+            ids=ids[start : start + batch_size],
+            metadatas=updated[start : start + batch_size],
+        )
+    return len(ids)
+
+
 class CachedQueryEmbeddings:
     """评估专用：把查询向量按文本缓存到磁盘，让同一批问题重跑时结果可复现。
 

@@ -1183,6 +1183,7 @@ function clearSelectedTurn() {
 
 const processDefinitions = [
   ["condense", "问题改写"],
+  ["self_query", "条件提取"],
   ["system", "系统问答"],
   ["encode", "问题编码"],
   ["vector_search", "向量搜索"],
@@ -1299,7 +1300,7 @@ function stageDetail(key, stage) {
     }
     return `${detail.model || "重排模型"} · ${counts}${duration}`;
   }
-  if (stage.status === "skipped") return "已跳过";
+  if (stage.status === "skipped" && key !== "self_query") return "已跳过";
   if (key === "encode") {
     if (stage.status === "degraded") {
       return `向量编码失败 · ${detail.error_message || detail.error_type || "Embedding 不可用"}${duration}`;
@@ -1336,6 +1337,15 @@ function stageDetail(key, stage) {
     return `${detail.matches || 0} 个结果 · Top ${detail.top_k || 0}${pool}${recall}${duration}`;
   }
   if (key === "answer") return `${detail.model || "LLM"}${duration}`;
+  if (key === "self_query") {
+    if (stage.status === "degraded") return `提取失败，未按公司筛选 · ${detail.error_message || "服务不可用"}${duration}`;
+    if (stage.status === "skipped") {
+      const reasons = { no_companies: "知识库未标记公司", no_company: "问题未针对具体公司" };
+      return `已跳过 · ${reasons[detail.reason] || "未按公司筛选"}${duration}`;
+    }
+    const scope = detail.fallback === "unfiltered" ? "筛选无结果，已改为全部文档" : "仅检索该公司文档";
+    return `识别到「${detail.company || "公司"}」 · ${scope}${duration}`;
+  }
   if (key === "condense") {
     // 有历史才走这一步，展示改写前后的对照。
     return detail.standalone
@@ -1369,6 +1379,8 @@ function updateRunStatusFromJob(job) {
     setRunStatusLoading(true, "正在重排检索结果...");
   } else if (stages.encode && stages.encode.status === "running") {
     setRunStatusLoading(true, "正在编码问题...");
+  } else if (stages.self_query && stages.self_query.status === "running") {
+    setRunStatusLoading(true, "正在识别问题针对的公司...");
   } else if (job.status === "queued") {
     setRunStatusLoading(true, "等待处理...");
   }

@@ -1,5 +1,6 @@
 import json
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 from threading import Barrier, Event, Thread
 
 import chromadb
@@ -585,3 +586,111 @@ def test_api_fusion_param_validation():
                 {"fusion_alpha": "0.5"}):
         with pytest.raises(RequestError):
             _read_retrieval_params(bad)
+
+
+def _company_store(captured):
+    class Embeddings:
+        def embed_query(self, question):
+            return [1.0, 0.0]
+
+    class Store:
+        def similarity_search_by_vector_with_relevance_scores(self, embedding, k, filter=None):
+            captured["filter"] = filter
+            documents = [
+                Document(page_content="营业收入 增长",
+                         metadata={"chunk_id": "jdw#chunk_001", "company": "金达威"}),
+                Document(page_content="营业收入 增长",
+                         metadata={"chunk_id": "hrw#chunk_001", "company": "华润微"}),
+            ]
+            # 模拟 Chroma 已按 where 过滤：filter 里有 company 时只返回对应文档
+            if filter and filter.get("company"):
+                return [(documents[0], 0.1)] if filter["company"] == "金达威" else [(documents[1], 0.2)]
+            return [(documents[0], 0.1), (documents[1], 0.2)]
+
+    return Embeddings, Store
+
+
+def test_retrieve_question_passes_company_filter_to_vector_path(monkeypatch):
+    captured = {}
+    Embeddings, Store = _company_store(captured)
+    monkeypatch.setattr("app.service.get_embeddings", lambda *args: Embeddings())
+    monkeypatch.setattr("app.service.get_vector_store", lambda *args, **kwargs: Store())
+    monkeypatch.setattr("app.service.search_bm25", lambda *args, **kwargs: [])
+    settings = Settings(_env_file=None, chroma_persist_dir=Path("/tmp/unused"))
+
+    hits = retrieve_question("营业收入", settings, retrieval_method="vector", company="金达威")
+
+    assert captured["filter"] == {"company": "金达威"}
+    assert [hit["chunk_id"] for hit in hits] == ["jdw#chunk_001"]
+
+
+def test_retrieve_question_company_absent_means_no_filter(monkeypatch):
+    captured = {}
+    Embeddings, Store = _company_store(captured)
+    monkeypatch.setattr("app.service.get_embeddings", lambda *args: Embeddings())
+    monkeypatch.setattr("app.service.get_vector_store", lambda *args, **kwargs: Store())
+    monkeypatch.setattr("app.service.search_bm25", lambda *args, **kwargs: [])
+    settings = Settings(_env_file=None, chroma_persist_dir=Path("/tmp/unused"))
+
+    hits = retrieve_question("营业收入", settings, retrieval_method="vector")
+
+    assert captured["filter"] is None
+    assert len(hits) == 2
+
+
+def test_retrieve_question_company_merges_with_access_filter(monkeypatch):
+    from app.access import AccessPolicy, UserContext
+    captured = {}
+    Embeddings, Store = _company_store(captured)
+    monkeypatch.setattr("app.service.get_embeddings", lambda *args: Embeddings())
+    monkeypatch.setattr("app.service.get_vector_store", lambda *args, **kwargs: Store())
+    monkeypatch.setattr("app.service.search_bm25", lambda *args, **kwargs: [])
+    monkeypatch.setattr(
+        "app.service.load_access_policy",
+        lambda *args, **kwargs: AccessPolicy.from_mapping({
+            "users": {"u": {"groups": ["hr"]}},
+            "knowledge_bases": {"default": {"group": "hr"}},
+        }),
+    )
+    settings = Settings(_env_file=None, chroma_persist_dir=Path("/tmp/unused"))
+    user = UserContext(user_id="u", groups={"hr"})
+
+    retrieve_question("营业收入", settings, retrieval_method="vector", company="金达威", user=user)
+
+    # company 条件必须 $and 进权限过滤器，而不是覆盖它
+    assert captured["filter"] == {"$and": [
+        {"knowledge_base_id": "default"},
+        {"knowledge_base_access_group": {"$in": ["hr"]}},
+        {"$or": [
+            {"document_access_group": {"$in": ["hr"]}},
+            {"access_hr": True},
+        ]},
+        {"company": "金达威"},
+    ]}
+
+
+def test_retrieve_question_hybrid_passes_company_to_bm25(monkeypatch):
+    captured = {}
+
+    class Embeddings:
+        def embed_query(self, question):
+            return [1.0, 0.0]
+
+    class Store:
+        def similarity_search_by_vector_with_relevance_scores(self, embedding, k, filter=None):
+            captured["vector_filter"] = filter
+            return []
+
+    def fake_search_bm25(question, persist_dir, top_k, *args, **kwargs):
+        captured["bm25_company"] = kwargs.get("company")
+        return []
+
+    monkeypatch.setattr("app.service.get_embeddings", lambda *args: Embeddings())
+    monkeypatch.setattr("app.service.get_vector_store", lambda *args, **kwargs: Store())
+    monkeypatch.setattr("app.service.search_bm25", fake_search_bm25)
+    settings = Settings(_env_file=None, chroma_persist_dir=Path("/tmp/unused"))
+
+    retrieve_question("营业收入", settings, retrieval_method="hybrid", company="金达威")
+
+    assert captured["vector_filter"] == {"company": "金达威"}
+    assert captured["bm25_company"] == "金达威"

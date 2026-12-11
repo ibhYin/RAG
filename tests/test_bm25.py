@@ -337,3 +337,75 @@ def test_corrupt_index_falls_back_to_memory(tmp_path):
     hits = search_bm25("注意力", tmp_path, 20)
 
     assert [hit["chunk_id"] for hit in hits] == ["doc#chunk_001"]
+
+
+def test_search_bm25_filters_by_company(tmp_path):
+    collection = chromadb.PersistentClient(path=str(tmp_path)).create_collection(
+        COLLECTION_NAME, embedding_function=None,
+    )
+    collection.add(
+        ids=["a", "b"],
+        documents=["营业收入 增长", "营业收入 增长"],
+        metadatas=[
+            {"chunk_id": "jdw#chunk_001", "doc_id": "jdw", "company": "金达威"},
+            {"chunk_id": "hrw#chunk_001", "doc_id": "hrw", "company": "华润微"},
+        ],
+        embeddings=[[1.0, 0.0], [0.0, 1.0]],
+    )
+    from rag.bm25_index import rebuild_bm25_index
+    rebuild_bm25_index(tmp_path)
+
+    # company 过滤：只返回该公司的切片
+    hits = search_bm25("营业收入", tmp_path, 20, company="金达威")
+    assert [hit["chunk_id"] for hit in hits] == ["jdw#chunk_001"]
+    # 不传 company：行为与现状一致（两公司都返回）
+    assert len(search_bm25("营业收入", tmp_path, 20)) == 2
+    # company 与语料任何公司都不匹配 → 空
+    assert search_bm25("营业收入", tmp_path, 20, company="不存在") == []
+
+
+def test_search_bm25_company_and_access_filters_combined(tmp_path):
+    from app.access import AccessPolicy, UserContext
+    collection = chromadb.PersistentClient(path=str(tmp_path)).create_collection(
+        COLLECTION_NAME, embedding_function=None,
+    )
+    collection.add(
+        ids=["a", "b", "c"],
+        documents=["营业收入 增长", "营业收入 增长", "营业收入 增长"],
+        metadatas=[
+            {"chunk_id": "jdw#chunk_001", "doc_id": "jdw", "company": "金达威",
+             "knowledge_base_id": "default",
+             "knowledge_base_access_group": "public",
+             "document_access_group": "public"},
+            {"chunk_id": "hrw#chunk_001", "doc_id": "hrw", "company": "华润微",
+             "knowledge_base_id": "default",
+             "knowledge_base_access_group": "hr",
+             "document_access_group": "hr"},
+            {"chunk_id": "hrw#chunk_002", "doc_id": "hrw", "company": "华润微",
+             "knowledge_base_id": "default",
+             "knowledge_base_access_group": "hr",
+             "document_access_group": "hr"},
+        ],
+        embeddings=[[1.0, 0.0], [0.0, 1.0], [1.0, 1.0]],
+    )
+    from rag.bm25_index import rebuild_bm25_index
+    rebuild_bm25_index(tmp_path)
+    policy = AccessPolicy.from_mapping({
+        "users": {"u": {"groups": ["hr"]}},
+        "knowledge_bases": {"default": {"group": "hr"}},
+    })
+    user = UserContext(user_id="u", groups={"hr"})
+
+    # 权限（hr 组）与 company（华润微）同时生效
+    hits = search_bm25(
+        "营业收入", tmp_path, 20,
+        knowledge_base_id="default", user=user, access_policy=policy,
+        company="华润微",
+    )
+    assert [hit["chunk_id"] for hit in hits] == ["hrw#chunk_001", "hrw#chunk_002"]
+    # 无 company 时权限过滤照旧（hr 两条）
+    hits = search_bm25(
+        "营业收入", tmp_path, 20,
+        knowledge_base_id="default", user=user, access_policy=policy,
+    )
+    assert {hit["chunk_id"] for hit in hits} == {"hrw#chunk_001", "hrw#chunk_002"}

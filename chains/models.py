@@ -25,8 +25,15 @@ def get_chat_model(
     model_name: str,
     openai_api_key: str = "",
     openai_base_url: str = "",
+    *,
+    request_timeout: float = 60,
+    max_retries: int = 2,
 ) -> ChatOpenAI:
-    """Create the project's deterministic OpenAI-compatible chat model."""
+    """Create the project's deterministic OpenAI-compatible chat model.
+
+    `request_timeout` / `max_retries` let an optional call use a shorter wait;
+    the defaults match the answer and rewrite calls.
+    """
 
     kwargs = {"api_key": openai_api_key} if openai_api_key else {}
     if openai_base_url:
@@ -37,7 +44,7 @@ def get_chat_model(
     return ChatOpenAI(
         model=model_name,
         temperature=0,
-        request_timeout=60,
-        max_retries=2,
+        request_timeout=request_timeout,
+        max_retries=max_retries,
         **kwargs,
     )

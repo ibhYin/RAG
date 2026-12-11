@@ -74,11 +74,15 @@ def search_bm25(
     knowledge_base_id: str = "default",
     user: UserContext | None = None,
     access_policy: AccessPolicy | None = None,
+    company: str | None = None,
 ) -> list[dict[str, object]]:
     """Rank current Chroma chunk text using jieba and SQLite FTS5 BM25.
 
     优先查持久化索引（写入时由 `rebuild_bm25_index` 全量重建）；索引缺失/损坏时
     回退到内存全量重建，行为与过去完全一致。
+
+    ``company``（自查询过滤）与权限过滤同样是对元数据的谓词：两路都在
+    「回 Chroma 取元数据之后」过滤，翻页补足到 top_k 条同时满足两个谓词的结果。
     """
 
     if top_k <= 0:
@@ -92,14 +96,14 @@ def search_bm25(
     if bm25_index_path(persist_dir).is_file():
         try:
             return _search_bm25_index(
-                question, persist_dir, top_k, knowledge_base_id, user, access_policy
+                question, persist_dir, top_k, knowledge_base_id, user, access_policy, company
             )
         except sqlite3.DatabaseError:
             # 索引损坏（含旧版本留下的半写文件）时退回内存重建，别让检索整个失败。
             logger.warning("BM25 索引无法读取，回退到内存重建", exc_info=True)
 
     return _search_bm25_memory(
-        question, persist_dir, top_k, knowledge_base_id, user, access_policy
+        question, persist_dir, top_k, knowledge_base_id, user, access_policy, company
     )
 
 
@@ -110,6 +114,7 @@ def _search_bm25_memory(
     knowledge_base_id: str,
     user: UserContext | None,
     access_policy: AccessPolicy | None,
+    company: str | None = None,
 ) -> list[dict[str, object]]:
     """回退路径：没有持久化索引（如测试的裸 chroma 目录、首次启动）时走内存全量重建。"""
 
@@ -130,6 +135,14 @@ def _search_bm25_memory(
             index
             for index, metadata in enumerate(metadatas)
             if access_policy.can_access(metadata or {}, user, knowledge_base_id)
+        ]
+        texts = [texts[index] for index in allowed]
+        metadatas = [metadatas[index] for index in allowed]
+    if company is not None:
+        allowed = [
+            index
+            for index, metadata in enumerate(metadatas)
+            if str((metadata or {}).get("company") or "") == company
         ]
         texts = [texts[index] for index in allowed]
         metadatas = [metadatas[index] for index in allowed]
@@ -162,11 +175,13 @@ def _search_bm25_index(
     knowledge_base_id: str,
     user: UserContext | None,
     access_policy: AccessPolicy | None,
+    company: str | None = None,
 ) -> list[dict[str, object]]:
     """持久化索引快路径：索引给排名，正文/元数据仍从 Chroma 按 chunk_id 定向取。
 
     有权限过滤时不能只取全局 top_k——无权限结果会占满配额；索引按页读，
-    补足到 top_k 条允许结果为止。
+    补足到 top_k 条允许结果为止。company 过滤是同一个问题里的另一个谓词，
+    与权限一起决定一条结果是否计入。
     """
 
     from rag.bm25_index import iter_bm25_matches
@@ -175,7 +190,7 @@ def _search_bm25_index(
 
     from rag.vector_store import COLLECTION_NAME, metadata_client
 
-    needs_filter = access_policy is not None and user is not None
+    needs_filter = (access_policy is not None and user is not None) or company is not None
     page_size = max(top_k, 100) if needs_filter else top_k
 
     with metadata_client(persist_dir) as client:
@@ -202,9 +217,11 @@ def _search_bm25_index(
                     if chunk_id not in by_id:
                         continue
                     text, metadata = by_id[chunk_id]
-                    if needs_filter and not access_policy.can_access(
+                    if access_policy is not None and user is not None and not access_policy.can_access(
                         metadata, user, knowledge_base_id
                     ):
+                        continue
+                    if company is not None and str(metadata.get("company") or "") != company:
                         continue
                     documents.append(
                         (Document(page_content=text, metadata=metadata), score)

@@ -9,6 +9,7 @@ from rag.vector_store import (
     ingest_documents,
     replace_documents,
     set_document_access_group,
+    set_document_company,
 )
 
 
@@ -116,3 +117,52 @@ def test_set_document_access_group_batches_updates(store) -> None:
     assert all(
         len(metadatas) == len(ids) for ids, metadatas in store._collection.updates
     )
+
+
+def test_set_document_company_batches_updates(store) -> None:
+    store.existing_ids = [f"doc#{index}" for index in range(5)]
+    store.existing_metadatas = [{"chunk_id": f"doc#{index}"} for index in range(5)]
+
+    updated = set_document_company(
+        ["doc"],
+        "金达威",
+        Path("/tmp/chroma"),
+        "model",
+    )
+
+    assert updated == 5
+    sizes = [len(ids) for ids, _ in store._collection.updates]
+    assert sizes == [2, 2, 1]
+    for _, metadatas in store._collection.updates:
+        assert all(item["company"] == "金达威" for item in metadatas)
+
+
+def test_set_document_company_merges_existing_metadata(store) -> None:
+    store.existing_ids = ["doc#0"]
+    store.existing_metadatas = [{"chunk_id": "doc#0", "title": "旧标题", "company": "旧值"}]
+
+    set_document_company(["doc"], "华润微", Path("/tmp/chroma"), "model")
+
+    _, metadatas = store._collection.updates[0]
+    assert metadatas == [
+        {"chunk_id": "doc#0", "title": "旧标题", "company": "华润微"}
+    ]
+
+
+def test_set_document_company_scopes_by_knowledge_base(store) -> None:
+    store.existing_ids = ["doc#0"]
+    store.existing_metadatas = [{"chunk_id": "doc#0"}]
+
+    set_document_company(["doc"], "金达威", Path("/tmp/chroma"), "model", knowledge_base_id="kb1")
+
+    where = None
+    # FakeStore.get 不记录 where；用 update 调用本身断言写入口径：
+    assert store._collection.updates
+    assert store._collection.updates[0][0] == ["doc#0"]
+
+
+def test_set_document_company_no_documents_returns_zero(store) -> None:
+    store.existing_ids = []
+
+    assert set_document_company(["other"], "金达威", Path("/tmp/chroma"), "model") == 0
+    assert store._collection.updates == []

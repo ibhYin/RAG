@@ -7,7 +7,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from time import perf_counter
-from threading import BoundedSemaphore, Condition
+from threading import BoundedSemaphore, Condition, Lock
 from typing import TypedDict
 
 from app.config import Settings, get_settings
@@ -70,6 +70,8 @@ class KnowledgeBaseLock:
         finally:
             with self._condition:
                 self._mutations -= 1
+            # 改索引的操作都经过这里：公司名清单可能变了，下次提问重新读取。
+            invalidate_company_cache()
 
     def begin_rebuild(self):
         with self._condition:
@@ -906,6 +908,118 @@ def _ingest_attribution(
     return attribution
 
 
+# 公司名清单按索引目录缓存：清单只有几个值，却要读全部切片元数据才能得到
+# （本机语料约 1.6 万片），不该每次提问都读一遍。写入入口与索引切换处调用
+# `invalidate_company_cache`；目录路径不同（重建后的新索引）天然不会命中旧值。
+_company_cache: dict[str, list[str]] = {}
+_company_cache_lock = Lock()
+
+
+def invalidate_company_cache(directory: Path | None = None) -> None:
+    """索引内容可能变了：清掉对应目录（或全部）的公司清单缓存。"""
+
+    with _company_cache_lock:
+        if directory is None:
+            _company_cache.clear()
+        else:
+            _company_cache.pop(str(Path(directory).resolve()), None)
+
+
+def list_companies(settings: Settings) -> list[str]:
+    """索引内出现过的公司名（去重排序）；自查询的条件校验清单。
+
+    空清单（空索引或全部文档都不带 company）意味着自查询没有可匹配的对象，
+    调用方应整体跳过条件提取。读取走读锁，和文档列表同口径。
+    """
+
+    key = str(Path(settings.chroma_persist_dir).resolve())
+    with _company_cache_lock:
+        cached = _company_cache.get(key)
+    if cached is not None:
+        return list(cached)
+
+    import chromadb
+
+    from rag.vector_store import COLLECTION_NAME, metadata_client
+
+    # 走只读元数据通道，不经过向量客户端：BM25 问答不该因为这一步去构造
+    # Embedding 客户端（同 search_bm25 的做法）。
+    with knowledge_base_lock.read():
+        try:
+            with metadata_client(settings.chroma_persist_dir) as client:
+                collection = client.get_collection(COLLECTION_NAME, embedding_function=None)
+                metadatas = collection.get(include=["metadatas"])["metadatas"] or []
+        except chromadb.errors.NotFoundError:
+            metadatas = []
+    companies = sorted(
+        {
+            str((metadata or {}).get("company", "")).strip()
+            for metadata in metadatas
+            if str((metadata or {}).get("company", "")).strip()
+        }
+    )
+    with _company_cache_lock:
+        _company_cache[key] = companies
+    return list(companies)
+
+
+def backfill_company(settings: Settings, apply: bool = False) -> dict[str, object]:
+    """给存量索引补写 company 字段；默认只预览，`apply=True` 才写入。
+
+    只改元数据：向量、正文与 BM25 索引都不动，不调用 Embedding。标题不符合
+    「代码_年份_公司」格式的文档跳过。
+
+    这是离线维护动作，调用方（CLI）负责确认服务已停；服务重新启动后会重新
+    读取公司清单，不需要额外的失效操作。中途失败时已写入的文档会保留新字段，
+    重新运行即可补齐其余文档。
+    """
+
+    from rag.splitter import extract_company
+    from rag.vector_store import set_document_company
+
+    with knowledge_base_lock.read():
+        result = index_management_store(settings).get(include=["metadatas"])
+    titles: dict[str, str] = {}
+    counts: dict[str, int] = {}
+    for metadata in result.get("metadatas") or []:
+        doc_id = str((metadata or {}).get("doc_id") or "")
+        if not doc_id:
+            continue
+        counts[doc_id] = counts.get(doc_id, 0) + 1
+        titles.setdefault(doc_id, str((metadata or {}).get("title") or ""))
+    # 只处理能从标题解析出公司名的文档
+    companies_by_doc = {
+        doc_id: company
+        for doc_id, title in titles.items()
+        if (company := extract_company(title))
+    }
+
+    summary: dict[str, object] = {
+        "documents": len(companies_by_doc),
+        "chunks": sum(counts[doc_id] for doc_id in companies_by_doc),
+        "companies": sorted(set(companies_by_doc.values())),
+        "index_path": str(Path(settings.chroma_persist_dir).absolute()),
+        "applied": False,
+    }
+    if not apply:
+        return summary
+
+    for doc_id, company in sorted(companies_by_doc.items()):
+        with knowledge_base_lock.write():
+            set_document_company(
+                [doc_id],
+                company,
+                settings.chroma_persist_dir,
+                settings.embedding_model,
+                settings.embedding_api_key,
+                settings.embedding_base_url,
+                knowledge_base_id=settings.knowledge_base_id,
+            )
+    invalidate_company_cache(settings.chroma_persist_dir)
+    summary["applied"] = True
+    return summary
+
+
 def list_indexed_documents(
     settings: Settings,
     user: UserContext | None = None,
@@ -1101,6 +1215,26 @@ def _recall_failure(path: str, phase: str, exc: Exception, settings: Settings) -
     }
 
 
+def _company_and_access_filter(
+    access_filter: dict[str, object] | None,
+    company: str | None,
+) -> dict[str, object] | None:
+    """把自查询的 company 条件并入权限过滤器；两者都没有时保持 None（全放行）。
+
+    $and 合并而不是覆盖：权限条件和公司条件必须同时生效，任何一路单独覆盖
+    都会放开不该看的文档。
+    """
+
+    if company is None:
+        return access_filter
+    if access_filter is None:
+        return {"company": company}
+    # 权限过滤器本身就是 $and 结构时直接追加条件，避免嵌套层级越套越深。
+    if set(access_filter) == {"$and"}:
+        return {"$and": [*access_filter["$and"], {"company": company}]}
+    return {"$and": [access_filter, {"company": company}]}
+
+
 def _retrieve_locked(
     question: str,
     settings: Settings,
@@ -1115,6 +1249,7 @@ def _retrieve_locked(
     access_policy: AccessPolicy | None,
     access_filter: dict[str, object] | None,
     report: ProgressCallback,
+    company: str | None = None,
 ) -> list[dict[str, object]]:
     """三种检索方式的唯一实现。**假定读锁已持有**，自己不取锁。
 
@@ -1124,6 +1259,8 @@ def _retrieve_locked(
     - `threshold` **只在 vector 分支生效**；hybrid 走 RRF 融合后取 top_k，阈值被忽略
     - bm25 不用 embedding、不用 threshold、不用 pool，但要 user + 策略做过滤
     - hybrid 的 `pool = max(candidate_pool, top_k)`，是向量粗筛的 k
+    - `company` 是自查询过滤：向量路并入 where 过滤（与权限 $and），bm25 路
+      在元数据过滤处加谓词；None 表示不过滤，行为与引入前完全一致
 
     不要在被持读锁时调用公开入口 `retrieve_question` 来「复用」这段逻辑：
     KnowledgeBaseLock 是写者优先的，嵌套读锁一旦撞上等待中的写者就会自死锁。
@@ -1156,6 +1293,7 @@ def _retrieve_locked(
             settings.knowledge_base_id,
             user,
             access_policy,
+            company=company,
         )
     elif method == "hybrid":
         effective_pool = max(
@@ -1208,13 +1346,14 @@ def _retrieve_locked(
                 }
                 phase = "vector_query"
                 query_started = perf_counter()
-                if access_filter is None:
+                query_filter = _company_and_access_filter(access_filter, company)
+                if query_filter is None:
                     matches = vector_store.similarity_search_by_vector_with_relevance_scores(
                         query_embedding, k=effective_pool
                     )
                 else:
                     matches = vector_store.similarity_search_by_vector_with_relevance_scores(
-                        query_embedding, k=effective_pool, filter=access_filter
+                        query_embedding, k=effective_pool, filter=query_filter
                     )
                 path_hits = build_vector_hits(matches)
                 query_ms = round((perf_counter() - query_started) * 1000)
@@ -1241,6 +1380,7 @@ def _retrieve_locked(
                     settings.knowledge_base_id,
                     user,
                     access_policy,
+                    company=company,
                 )
                 return {
                     "status": "completed", "hits": path_hits,
@@ -1393,13 +1533,14 @@ def _retrieve_locked(
 
         report("vector_search", "running", top_k=top_k, retrieval_method=method)
         started = perf_counter()
-        if access_filter is None:
+        query_filter = _company_and_access_filter(access_filter, company)
+        if query_filter is None:
             matches = vector_store.similarity_search_by_vector_with_relevance_scores(
                 query_embedding, k=top_k
             )
         else:
             matches = vector_store.similarity_search_by_vector_with_relevance_scores(
-                query_embedding, k=top_k, filter=access_filter
+                query_embedding, k=top_k, filter=query_filter
             )
         raw_hits = build_vector_hits(matches)
         recall = len(raw_hits)
@@ -1412,6 +1553,9 @@ def _retrieve_locked(
         retrieval_method=method,
         matches=len(hits),
         recall=recall,
+        # 阈值与重排之前的候选数（三种检索方式都有值）：调用方据此判断「该公司
+        # 到底有没有召回内容」，而不是把被阈值滤掉误当成没有。
+        recalled=(recall if method == "vector" else len(hits)),
         duration_ms=round((perf_counter() - started) * 1000),
         similarity_threshold=threshold if method == "vector" else None,
         pool=effective_pool if method == "hybrid" else None,
@@ -1435,25 +1579,35 @@ def _retrieve_locked(
 
 
 def _retrieve_ranked(question, settings, method, top_k, threshold, candidate_pool,
-                     fusion_method, fusion_k, fusion_alpha, user, access_policy, access_filter, report):
+                     fusion_method, fusion_k, fusion_alpha, user, access_policy, access_filter, report,
+                     company=None):
     """One lock boundary for every caller: recall inside, remote rerank outside."""
     from rag.reranker import rerank_hits
 
     limit = max(top_k, settings.rerank_pool_size) if settings.rerank_enabled else top_k
+    recalled = None
+
     def recall_progress(stage, status, **detail):
+        nonlocal recalled
         if stage == "vector_search":
             detail["top_k"] = top_k
+            if detail.get("recalled") is not None:
+                recalled = detail["recalled"]
         report(stage, status, **detail)
 
+    recall_args = (question, settings, method, limit, threshold, candidate_pool,
+                   fusion_method, fusion_k, fusion_alpha, user, access_policy,
+                   access_filter, recall_progress)
     with knowledge_base_lock.read():
-        hits = _retrieve_locked(question, settings, method, limit, threshold, candidate_pool,
-                                fusion_method, fusion_k, fusion_alpha, user, access_policy,
-                                access_filter, recall_progress)
+        # 没有公司条件时保持原有调用形态；有条件时才追加 company。
+        hits = (_retrieve_locked(*recall_args, company) if company is not None
+                else _retrieve_locked(*recall_args))
     if settings.rerank_enabled and hits:
         report("rerank", "running", model=settings.rerank_model, input_count=len(hits))
     output, detail = rerank_hits(question, hits, settings, top_k)
     report("rerank", detail["status"], **{key: value for key, value in detail.items() if key != "status"},
            vector_hits=output)
+    detail = {**detail, "recalled": recalled}
     return output, detail
 
 
@@ -1469,6 +1623,7 @@ def retrieve_question(
     fusion_alpha: float | None = None,
     user: UserContext | None = None,
     progress: Callable | None = None,
+    company: str | None = None,
 ) -> list[dict[str, object]]:
     """只要检索结果，不生成答案。
 
@@ -1479,6 +1634,9 @@ def retrieve_question(
 
     通过共享链路取读锁，锁外执行可选重排。启用重排时会调用模型 API。
     **不要在已持锁时调用**，理由见 `_retrieve_locked`。
+
+    ``company`` 可显式传入做带过滤检索（自查询调试用）；评估链路不传，
+    行为与引入 company 过滤之前完全一致。
     """
 
     question = question.strip()
@@ -1514,6 +1672,7 @@ def retrieve_question(
             access_policy,
             access_filter,
             report,
+            company=company,
         )
     return hits
 
@@ -1694,6 +1853,62 @@ def anchor_eval_labels(
     return anchored
 
 
+SELF_QUERY_FALLBACK_NOTICE = "未找到「%s」的相关内容，以下回答基于全部文档。"
+
+
+def _resolve_company(question: str, settings: Settings, report: ProgressCallback) -> str | None:
+    """自查询：判断问题针对索引中哪家公司，返回公司名或 None（不过滤）。
+
+    任何一步失败都落到 None——条件提取是增强，不是问答的前置条件：
+    - 索引里没有公司（空清单）→ 跳过，不花这次模型调用
+    - 模型调用异常 → 标记 degraded，照常无过滤检索
+    - 模型给出清单外的名字 → extract_company_filter 已归一成空串
+
+    调用方须在 answer_limiter 之内、读锁之外调用（同 condense：这是一次 LLM 调用）。
+    """
+
+    from chains.answer_chain import extract_company_filter
+
+    # ponytail: 条件提取与追问改写是两次独立的模型调用。有历史时合并成一次
+    # 结构化输出能省一次调用，但要改 condense 的输出格式与既有替身；需要时再合并。
+    try:
+        companies = list_companies(settings)
+    except Exception as exc:
+        # 读不到公司清单不该让问答失败：照常无过滤检索，但把原因留在阶段里。
+        logger.warning("Could not read companies for self-query", exc_info=True)
+        report("self_query", "degraded", error_message=type(exc).__name__)
+        return None
+    if not companies:
+        report("self_query", "skipped", reason="no_companies")
+        return None
+
+    report("self_query", "running", model=settings.llm_model)
+    started = perf_counter()
+    try:
+        company = extract_company_filter(
+            question,
+            companies,
+            model_name=settings.llm_model,
+            openai_api_key=settings.openai_api_key,
+            openai_base_url=settings.openai_base_url,
+        )
+    except Exception as exc:
+        report(
+            "self_query",
+            "degraded",
+            model=settings.llm_model,
+            duration_ms=round((perf_counter() - started) * 1000),
+            error_message=type(exc).__name__,
+        )
+        return None
+    duration_ms = round((perf_counter() - started) * 1000)
+    if not company:
+        report("self_query", "skipped", duration_ms=duration_ms, reason="no_company")
+        return None
+    report("self_query", "completed", company=company, duration_ms=duration_ms)
+    return company
+
+
 def answer_question(
     question: str,
     settings: Settings,
@@ -1752,7 +1967,7 @@ def answer_question(
             intent=intent,
             duration_ms=round((perf_counter() - started) * 1000),
         )
-        for stage in ("condense", "encode", "vector_search", "rerank", "answer"):
+        for stage in ("condense", "self_query", "encode", "vector_search", "rerank", "answer"):
             report(stage, "skipped")
         return {
             "question": question,
@@ -1789,21 +2004,31 @@ def answer_question(
         else:
             report("condense", "skipped")
 
-        hits, rerank_detail = _retrieve_ranked(
-                retrieval_question,
-                settings,
-                method,
-                effective_top_k,
-                effective_threshold,
-                candidate_pool,
-                effective_fusion,
-                effective_k,
-                effective_alpha,
-                user,
-                access_policy,
-                access_filter,
-                report,
+        company = _resolve_company(retrieval_question, settings, report)
+
+        def retrieve(company_filter):
+            args = (
+                retrieval_question, settings, method, effective_top_k,
+                effective_threshold, candidate_pool, effective_fusion, effective_k,
+                effective_alpha, user, access_policy, access_filter, report,
             )
+            # 没有公司条件时保持原有调用形态；有条件时才追加 company。
+            if company_filter is None:
+                return _retrieve_ranked(*args)
+            return _retrieve_ranked(*args, company=company_filter)
+
+        hits, rerank_detail = retrieve(company)
+        # 按公司筛选后一条都没召回：模型可能认错了公司，或该公司的文档里确实
+        # 没有这部分内容。放开条件在全部文档里再检索一次，并在回答里说明。
+        # 只看「召回本身」是否为空：召回了内容、只是被相似度阈值滤掉，说明
+        # 该公司有相关材料，不应换成全库结果并声称「未找到」。
+        used_fallback = False
+        detected_company = company
+        if company is not None and rerank_detail.get("recalled") == 0:
+            used_fallback = True
+            report("self_query", "completed", company=company, fallback="unfiltered")
+            hits, rerank_detail = retrieve(None)
+            company = None
         # 检索必须留在锁内（要读向量库），但**生成答案不能**：那是远程 LLM
         # 调用，一次几十秒。读锁是「有写者在等就阻塞新读者」的写者优先实现，
         # 所以占着读锁等 LLM 会让一次入库把全站问答一起堵住——和上面改写那步
@@ -1819,6 +2044,10 @@ def answer_question(
 
         from chains.answer_chain import generate_answer
 
+        # 回退说明要在生成之前交给前端：流式输出是增量推送的，事后拼在最终文本
+        # 前面会让轮询页面上已经显示的答案缺这一行。
+        if used_fallback:
+            report("answer", "notice", notice=SELF_QUERY_FALLBACK_NOTICE % detected_company)
         report("answer", "running", model=settings.llm_model)
         started = perf_counter()
         answer = generate_answer(
@@ -1836,6 +2065,8 @@ def answer_question(
             model=settings.llm_model,
             duration_ms=round((perf_counter() - started) * 1000),
         )
+        if used_fallback:
+            answer = SELF_QUERY_FALLBACK_NOTICE % detected_company + answer
 
         return {
             "question": question,
