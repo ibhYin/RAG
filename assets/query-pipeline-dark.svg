@@ -18,13 +18,13 @@
 </g>
 <rect x="40" y="320" width="1120" height="192" fill="#151b23" rx="18" stroke="#94a3b8" stroke-width="1" stroke-opacity="0.22"/>
 <rect x="56" y="336" width="6" height="160" fill="#94a3b8" rx="3"/>
-<text x="76" y="361" font-size="18" fill="#cbd5e1" font-weight="600">② 异步任务层 · 阶段进度骨架</text>
+<text x="76" y="361" font-size="18" fill="#cbd5e1" font-weight="600">② 异步任务层 · 并发控制与阶段进度</text>
 <g transform="translate(0,382)">
 <rect x="84" y="0" width="1032" height="112" fill="#161d26" rx="12" stroke="#94a3b8" stroke-width="1.3" stroke-opacity="0.55"/>
 <text x="600.0" y="28" font-size="16" fill="#e6edf3" font-weight="600" text-anchor="middle">问答任务存储与阶段进度</text>
-<text x="600.0" y="54" font-size="13.5" fill="#8b949e" text-anchor="middle">八阶段骨架：改写 → 条件提取 → 系统问答 → 编码 → 检索 → 重排 → 压缩 → 生成</text>
-<text x="600.0" y="74" font-size="13.5" fill="#8b949e" text-anchor="middle">线程池并发 ≤ 3 · 信号量双保险</text>
-<text x="600.0" y="94" font-size="13.5" fill="#8b949e" text-anchor="middle">前端每 300ms 轮询任务状态，答案增量渲染形成流式观感（无 SSE / WebSocket）</text>
+<text x="600.0" y="54" font-size="13.5" fill="#8b949e" text-anchor="middle">处理阶段：改写 → 条件提取 → 系统问答 → 编码 → 检索 → 重排 → 压缩 → 生成</text>
+<text x="600.0" y="74" font-size="13.5" fill="#8b949e" text-anchor="middle">默认上限 · 模型调用 3 路 · 检索任务 3 个 · 等待与运行合计 10 个</text>
+<text x="600.0" y="94" font-size="13.5" fill="#8b949e" text-anchor="middle">SSE 推送阶段状态和新增答案片段，连接中断时回退到轮询</text>
 </g>
 <rect x="40" y="538" width="1120" height="192" fill="#241a08" rx="18" stroke="#f59e0b" stroke-width="1" stroke-opacity="0.22"/>
 <rect x="56" y="554" width="6" height="160" fill="#f59e0b" rx="3"/>
@@ -59,11 +59,11 @@
 <text x="600.0" y="27.0" font-size="13.5" fill="#8b949e" text-anchor="middle">按账号权限过滤 · 可选按公司缩小范围 · 候选池 100 · 召回在读锁内执行</text>
 <rect x="84" y="58" width="504" height="92" fill="#161d26" rx="12" stroke="#a78bfa" stroke-width="1.3" stroke-opacity="0.55"/>
 <text x="336.0" y="86" font-size="16" fill="#e6edf3" font-weight="600" text-anchor="middle">向量路</text>
-<text x="336.0" y="112" font-size="13.5" fill="#8b949e" text-anchor="middle">向量编码 → 相似度检索</text>
+<text x="336.0" y="112" font-size="13.5" fill="#8b949e" text-anchor="middle">异步编码 → 线程池查询向量库</text>
 <text x="336.0" y="132" font-size="13.5" fill="#8b949e" text-anchor="middle">向量库长连接复用</text>
 <rect x="612" y="58" width="504" height="92" fill="#161d26" rx="12" stroke="#a78bfa" stroke-width="1.3" stroke-opacity="0.55"/>
 <text x="864.0" y="86" font-size="16" fill="#e6edf3" font-weight="600" text-anchor="middle">BM25 路</text>
-<text x="864.0" y="112" font-size="13.5" fill="#8b949e" text-anchor="middle">SQLite FTS5 · jieba 分词</text>
+<text x="864.0" y="112" font-size="13.5" fill="#8b949e" text-anchor="middle">线程池执行 SQLite FTS5 · jieba 分词</text>
 <text x="864.0" y="132" font-size="13.5" fill="#8b949e" text-anchor="middle">索引缺失时回退内存重建</text>
 <rect x="84" y="164" width="1032" height="44" fill="#161d26" rx="12" stroke="#a78bfa" stroke-width="1.3" stroke-opacity="0.55"/>
 <text x="600.0" y="191.0" font-size="13.5" fill="#8b949e" text-anchor="middle">任一路失败 → 显式降级用另一路继续；两路均失败才终止任务</text>
@@ -81,7 +81,7 @@
 <text x="76" y="1289" font-size="18" fill="#fda4af" font-weight="600">⑥ 重排层 · 默认关闭，可选增强</text>
 <g transform="translate(0,1310)">
 <rect x="84" y="0" width="1032" height="72" fill="#161d26" rx="12" stroke="#fb7185" stroke-width="1.3" stroke-opacity="0.55"/>
-<text x="600.0" y="28" font-size="16" fill="#e6edf3" font-weight="600" text-anchor="middle">外部重排服务 · SiliconFlow bge-reranker-v2-m3</text>
+<text x="600.0" y="28" font-size="16" fill="#e6edf3" font-weight="600" text-anchor="middle">异步重排 · SiliconFlow bge-reranker-v2-m3</text>
 <text x="600.0" y="54" font-size="13.5" fill="#8b949e" text-anchor="middle">召回池放大至 50 → 重排打分 → 截断前 20；失败或禁用一律回退原排序，绝不阻断（读锁外）</text>
 </g>
 <rect x="40" y="1426" width="1120" height="192" fill="#131a38" rx="18" stroke="#818cf8" stroke-width="1" stroke-opacity="0.22"/>
@@ -108,7 +108,7 @@
 <text x="864.0" y="74" font-size="13.5" fill="#8b949e" text-anchor="middle">输入：原始问题 + 8 轮历史 + 来源切片</text>
 <text x="864.0" y="94" font-size="13.5" fill="#8b949e" text-anchor="middle">引用格式 [source: chunk_id]</text>
 <rect x="84" y="126" width="1032" height="92" fill="#161d26" rx="12" stroke="#4ade80" stroke-width="1.3" stroke-opacity="0.55"/>
-<text x="600.0" y="154" font-size="16" fill="#e6edf3" font-weight="600" text-anchor="middle">流式生成</text>
+<text x="600.0" y="154" font-size="16" fill="#e6edf3" font-weight="600" text-anchor="middle">流式生成 · LangChain astream()</text>
 <text x="600.0" y="180" font-size="13.5" fill="#8b949e" text-anchor="middle">OpenAI 兼容对话模型（可配置）· 逐段输出，前端增量显示</text>
 <text x="600.0" y="200" font-size="13.5" fill="#8b949e" text-anchor="middle">超时 60s · 失败重试 2 次</text>
 </g>
@@ -122,12 +122,12 @@
 <text x="250.0" y="74" font-size="13.5" fill="#8b949e" text-anchor="middle">全文溯源字段完整保留</text>
 <rect x="434" y="0" width="332" height="92" fill="#161d26" rx="12" stroke="#94a3b8" stroke-width="1.3" stroke-opacity="0.55"/>
 <text x="600.0" y="28" font-size="16" fill="#e6edf3" font-weight="600" text-anchor="middle">阶段进度与诊断</text>
-<text x="600.0" y="54" font-size="13.5" fill="#8b949e" text-anchor="middle">前端轮询任务进度</text>
+<text x="600.0" y="54" font-size="13.5" fill="#8b949e" text-anchor="middle">SSE 推送任务进度</text>
 <text x="600.0" y="74" font-size="13.5" fill="#8b949e" text-anchor="middle">八阶段状态 · 脱敏降级原因</text>
 <rect x="784" y="0" width="332" height="92" fill="#161d26" rx="12" stroke="#94a3b8" stroke-width="1.3" stroke-opacity="0.55"/>
-<text x="950.0" y="28" font-size="16" fill="#e6edf3" font-weight="600" text-anchor="middle">会话与任务落盘</text>
-<text x="950.0" y="54" font-size="13.5" fill="#8b949e" text-anchor="middle">本地持久化</text>
-<text x="950.0" y="74" font-size="13.5" fill="#8b949e" text-anchor="middle">轻量摘要：答案 ≤8000 字 · 任务保留 100 个</text>
+<text x="950.0" y="28" font-size="16" fill="#e6edf3" font-weight="600" text-anchor="middle">会话与任务记录</text>
+<text x="950.0" y="54" font-size="13.5" fill="#8b949e" text-anchor="middle">会话保存到本地</text>
+<text x="950.0" y="74" font-size="13.5" fill="#8b949e" text-anchor="middle">内存保留近期任务，创建时清理旧记录</text>
 </g>
 <line x1="334.0" y1="294" x2="334.0" y2="320" stroke="#6e7681" stroke-width="2" marker-end="url(#arr)"/>
 <line x1="866.0" y1="294" x2="866.0" y2="320" stroke="#6e7681" stroke-width="2" marker-end="url(#arr)"/>
@@ -140,7 +140,7 @@
 <polyline points="1160,656.0 1184,656.0 1184,1762.0 1116,1762.0" fill="none" stroke="#6e7681" stroke-width="2" stroke-dasharray="6 5" marker-end="url(#arr)"/>
 <line x1="600" y1="1942" x2="600" y2="1968" stroke="#6e7681" stroke-width="2" marker-end="url(#arr)"/>
 <rect x="489.6" y="293.5" width="220.8" height="21" fill="#0d1117" rx="10.5"/>
-<text x="600" y="309.0" font-size="13" fill="#8b949e" text-anchor="middle">202 返回任务 id · 前端开始轮询</text>
+<text x="600" y="309.0" font-size="13" fill="#8b949e" text-anchor="middle">202 返回任务 ID · 订阅 SSE</text>
 <rect x="494.8" y="729.5" width="210.4" height="21" fill="#0d1117" rx="10.5"/>
 <text x="600" y="745.0" font-size="13" fill="#8b949e" text-anchor="middle">改写后问题 + 公司条件 → 检索</text>
 <rect x="705.0" y="1043.5" width="70" height="21" fill="#0d1117" rx="10.5"/>
@@ -154,7 +154,7 @@
 <text x="0" y="0" font-size="13.5" fill="#8b949e" text-anchor="middle" transform="translate(1167,1209.0) rotate(90)">原始问题 + 完整历史 → 直达⑧</text>
 <rect x="705.0" y="1941.5" width="70" height="21" fill="#0d1117" rx="10.5"/>
 <text x="740" y="1957.0" font-size="13" fill="#8b949e" text-anchor="middle">流式答案</text>
-<text x="60" y="2154" font-size="14" fill="#8b949e">并发语义：召回在知识库读锁内执行；改写、压缩、重排与生成在锁外——长任务不阻塞索引写入（写者优先读写锁）。</text>
-<text x="60" y="2182" font-size="14" fill="#8b949e">所有外部调用失败均有降级路径：检索单路降级、重排回退原排序、改写回退原问题、条件提取失败不筛选、压缩失败回退原文。</text>
+<text x="60" y="2154" font-size="14" fill="#8b949e">召回期间持有知识库读锁，索引写入需等待召回完成。改写、重排、压缩和答案生成在锁外执行。</text>
+<text x="60" y="2182" font-size="14" fill="#8b949e">降级策略：检索单路降级、重排回退原排序、改写回退原问题、条件提取失败不筛选、压缩失败回退原文。</text>
 <text x="60" y="2210" font-size="14" fill="#8b949e">按公司筛选后无结果 → 自动放开条件在全部文档重检索，回答开头说明「未找到该公司的相关内容」。</text>
 </svg>

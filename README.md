@@ -1,6 +1,8 @@
 # RAG · 可追溯的本地知识库
 
-面向中文文档的本地知识库。导入 PDF、Markdown 或 TXT 后，可以连续追问，并从答案中的引用跳回原文。
+导入中文 PDF、Markdown 或 TXT，围绕文档连续追问。页面实时显示检索进度和逐段生成的答案，点击引用即可回到原文核对。
+
+[快速开始](#快速开始) · [核心能力](#核心能力) · [流式问答](#流式问答) · [检索评估](#检索评估) · [配置与运行边界](#配置与运行边界)
 
 > **星河项目的试用期是多少天？**
 >
@@ -73,6 +75,32 @@ Web 使用 FastAPI 和原生 JavaScript，问答链使用 LangChain，向量和�
     <img src="assets/query-pipeline-light.svg" alt="问题经过改写、条件提取和检索，最终生成带原文引用的答案">
   </picture>
 </a>
+
+</details>
+
+## 流式问答
+
+网页提交问题后，服务端返回任务 ID。页面通过 SSE 订阅任务进度，生成时只接收新增文字，完成后用最终答案和引用更新页面。连接中断时，页面自动改为查询原任务，避免重复提问和计费。
+
+| 阶段 | 执行方式 |
+| --- | --- |
+| 追问改写、公司识别 | 按需调用 LangChain `ainvoke()` |
+| 混合检索 | 异步编码问题，同时在线程池执行 BM25。编码完成后在线程池查询 Chroma |
+| 重排、压缩 | 可选的远程重排使用异步 HTTP，本地压缩在线程池执行 |
+| 答案生成 | LangChain `astream()` 接收模型片段，通过 SSE 推送到页面 |
+
+<details>
+<summary>并发上限与排队示例</summary>
+
+在 [环境变量配置](.env.example) 中可分别调整以下上限。任务状态保存在单个服务进程的内存中。
+
+| 环境变量 | 默认值 | 限制范围 |
+| --- | ---: | --- |
+| `MAX_CONCURRENT_ANSWERS` | 3 | 追问改写、公司识别和答案生成共享的模型调用额度 |
+| `MAX_CONCURRENT_RETRIEVALS` | 3 | 同时进行检索、重排和压缩的问答任务数 |
+| `MAX_ANSWER_JOBS` | 10 | 网页问答中等待和运行的任务总数，达到上限后新请求返回 HTTP 429 |
+
+例如，已有 3 个回答正在生成时，第 4 个问题如果无需先调用模型，且检索有空位，就能先检索。生成仍需等待模型额度释放。切换会话会关闭页面订阅，已提交的任务继续运行。
 
 </details>
 
@@ -189,9 +217,7 @@ PY
 
 ```sh
 python -m pytest -q
-node tests/test_job_details.cjs
-node tests/test_form_controls.cjs
-node tests/test_settings_sections.cjs
+for file in tests/*.cjs; do node "$file" || exit 1; done
 ```
 
 测试使用临时数据和模拟模型。[公开样例回归检查](tests/test_public_demo.py)
