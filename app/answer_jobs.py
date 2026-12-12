@@ -14,10 +14,7 @@ class AnswerQueueFull(Exception):
     pass
 
 
-# "condense" 排在最前：dict 顺序即前端渲染顺序。没有历史时后端会报 skipped，
-# 前端对 skipped 已有「已跳过 / -」的展示，不需要动态增删阶段。
-# "system" 是系统问答专用通道（格式/模型/版本/知识库清单），命中时其余阶段报 skipped。
-# "self_query" 是自查询条件提取（问题针对哪家公司），未识别到公司时报 skipped。
+# condense 和 self_query 共享一次意图识别调用。系统问题跳过检索与答案生成。
 STAGES = ("condense", "self_query", "system", "encode", "vector_search", "rerank", "compress", "answer")
 
 

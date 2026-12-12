@@ -1,3 +1,5 @@
+from unittest.mock import AsyncMock
+import pytest
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from threading import Barrier
@@ -80,7 +82,7 @@ def test_answer_question_allows_concurrent_reads(monkeypatch) -> None:
 
     class FakeVectorStore:
         def similarity_search_by_vector_with_relevance_scores(self, embedding, k):
-            return []
+            return [(Document(page_content="模拟证据", metadata={"chunk_id": "a#1"}), 0.1)]
 
     monkeypatch.setattr("app.service.get_embeddings", lambda *args: FakeEmbeddings())
     monkeypatch.setattr("app.service.get_vector_store", lambda *args: FakeVectorStore())
@@ -89,7 +91,7 @@ def test_answer_question_allows_concurrent_reads(monkeypatch) -> None:
     with ThreadPoolExecutor(max_workers=2) as executor:
         futures = [
             executor.submit(
-                answer_question, f"问题 {index}", Settings(),
+                answer_question, f"问题 {index}", Settings(_env_file=None),
                 retrieval_method="vector",
             )
             for index in range(2)
@@ -108,7 +110,7 @@ def test_answer_uses_dedicated_embedding_endpoint(monkeypatch) -> None:
 
     class FakeVectorStore:
         def similarity_search_by_vector_with_relevance_scores(self, embedding, k):
-            return []
+            return [(Document(page_content="模拟证据", metadata={"chunk_id": "a#1"}), 0.1)]
 
     monkeypatch.setattr(
         "app.service.get_embeddings",
@@ -362,7 +364,7 @@ def _fake_retrieval(monkeypatch, embedded: list, answered: dict):
 
     class FakeVectorStore:
         def similarity_search_by_vector_with_relevance_scores(self, embedding, k):
-            return []
+            return [(Document(page_content="模拟证据", metadata={"chunk_id": "a#1"}), 0.1)]
 
     monkeypatch.setattr("app.service.get_embeddings", lambda *args: FakeEmbeddings())
     monkeypatch.setattr("app.service.get_vector_store", lambda *args: FakeVectorStore())
@@ -382,8 +384,8 @@ def test_history_rewrites_the_retrieval_query_but_not_the_answered_question(
     stages: list[tuple[str, str]] = []
     _fake_retrieval(monkeypatch, embedded, answered)
     monkeypatch.setattr(
-        "chains.answer_chain.condense_question",
-        lambda history, question, **kwargs: "改写后的独立问题",
+        "chains.answer_chain.aplan_query",
+        AsyncMock(return_value=(None, "改写后的独立问题", None)),
     )
 
     result = answer_question(
@@ -402,16 +404,11 @@ def test_history_rewrites_the_retrieval_query_but_not_the_answered_question(
     assert ("condense", "completed") in stages
 
 
-def test_no_history_skips_the_rewrite_step(monkeypatch) -> None:
+def test_no_history_preserves_standalone_question(monkeypatch) -> None:
     embedded: list[str] = []
     answered: dict = {}
     stages: list[tuple[str, str]] = []
     _fake_retrieval(monkeypatch, embedded, answered)
-    monkeypatch.setattr(
-        "chains.answer_chain.condense_question",
-        lambda *args, **kwargs: pytest.fail("无历史时不应调用改写"),
-    )
-
     answer_question(
         "开放问答为什么要先检索？",
         Settings(_env_file=None),
@@ -419,7 +416,7 @@ def test_no_history_skips_the_rewrite_step(monkeypatch) -> None:
         retrieval_method="vector",
     )
 
-    assert ("condense", "skipped") in stages
+    assert ("condense", "completed") in stages
     assert embedded == ["开放问答为什么要先检索？"]
     assert answered["history"] is None
 
@@ -530,15 +527,15 @@ def test_a_section_path_keeps_a_root_that_is_not_the_document_title() -> None:
 
 
 def test_system_question_short_circuits_retrieval_and_answer(monkeypatch) -> None:
-    """系统问题（支持什么格式等）不走向量检索和 LLM，直接由系统状态回答。"""
+    """系统问题（支持什么格式等）不走向量检索和答案生成，直接由系统状态回答。"""
 
     embedded: list[str] = []
     answered: dict = {}
     stages: list[tuple[str, str]] = []
     _fake_retrieval(monkeypatch, embedded, answered)
     monkeypatch.setattr(
-        "chains.answer_chain.condense_question",
-        lambda *args, **kwargs: pytest.fail("系统问题不应触发改写"),
+        "chains.answer_chain.aplan_query",
+        AsyncMock(return_value=("formats", "", None)),
     )
 
     result = answer_question(
@@ -553,7 +550,7 @@ def test_system_question_short_circuits_retrieval_and_answer(monkeypatch) -> Non
     assert embedded == []  # 没有编码/检索
     assert answered == {}  # 没有调用 LLM 生成
     assert ("system", "completed") in stages
-    for stage in ("condense", "encode", "vector_search", "answer"):
+    for stage in ("encode", "vector_search", "answer"):
         assert (stage, "skipped") in stages
 
 
@@ -635,3 +632,6 @@ def test_cached_query_embeddings_reuses_vectors_and_survives_restart(tmp_path: P
     third = CachedQueryEmbeddings(OtherModel(), cache_file)
     third.embed_query("你好")
     assert calls == ["你好", "你好"]
+
+
+pytestmark = pytest.mark.usefixtures("offline_query_plan")

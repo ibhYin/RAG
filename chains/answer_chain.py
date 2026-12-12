@@ -1,4 +1,5 @@
 import asyncio
+import json
 from pathlib import Path
 import sys
 from collections.abc import Callable
@@ -9,7 +10,7 @@ if __package__ in {None, ""}:
 
 from langchain_core.messages import AIMessage, HumanMessage
 
-from chains.prompts import ANSWER_PROMPT, CONDENSE_PROMPT, SELF_QUERY_PROMPT
+from chains.prompts import ANSWER_PROMPT, QUERY_PROMPT
 from chains.models import get_chat_model
 
 
@@ -47,112 +48,41 @@ def _history_text(history: list[dict] | None) -> str:
     return "\n".join(lines) or "（无）"
 
 
-def _condense_question_request(
-    history: list[dict] | None,
-    question: str,
-    model_name: str,
-    openai_api_key: str = "",
-    openai_base_url: str = "",
-):
-    llm = get_chat_model(model_name, openai_api_key, openai_base_url)
-    chain = CONDENSE_PROMPT | llm
-    return chain, {"history": _history_text(history), "question": question}
-
-
-def condense_question(
-    history: list[dict] | None,
-    question: str,
-    model_name: str,
-    openai_api_key: str = "",
-    openai_base_url: str = "",
-) -> str:
-    """Rewrite a follow-up into a standalone retrieval query.
-
-    Falls back to the original question when the model returns nothing, so a
-    flaky rewrite degrades to today's behaviour instead of breaking retrieval.
-    """
-
-    chain, inputs = _condense_question_request(
-        history, question, model_name, openai_api_key, openai_base_url
+async def aplan_query(
+    question: str, companies: list[str], history: list[dict] | None,
+    model_name: str, openai_api_key: str = "", openai_base_url: str = "",
+) -> tuple[str | None, str, str | None]:
+    """Return the system intent (None for retrieval), standalone query and allowed company."""
+    llm = await asyncio.to_thread(
+        get_chat_model, model_name, openai_api_key, openai_base_url, request_timeout=15, max_retries=0,
     )
-    response = chain.invoke(inputs)
-    condensed = (response.text or "").strip()
-    return condensed or question
+    response = await (QUERY_PROMPT | llm).ainvoke({
+        "history": _history_text(history), "companies": json.dumps(companies, ensure_ascii=False),
+        "question": question,
+    })
+    plan = json.loads(response.text)
+    if not isinstance(plan, dict) or plan.keys() != {"intent", "query", "company"}:
+        raise ValueError("Invalid query plan")
+    intent, query, company = plan["intent"], plan["query"], plan["company"]
+    if intent in ("formats", "models", "version", "kb") and query == "" and company is None:
+        return intent, question, None
+    if intent != "knowledge_search" or not isinstance(query, str) or not query.strip():
+        raise ValueError("Invalid retrieval intent or query")
+    if company is not None and not isinstance(company, str):
+        raise ValueError("Invalid company")
+    return None, query.strip(), company if company in companies else None
 
 
-async def acondense_question(
-    history: list[dict] | None,
-    question: str,
-    model_name: str,
-    openai_api_key: str = "",
-    openai_base_url: str = "",
-) -> str:
-    chain, inputs = await asyncio.to_thread(
-        _condense_question_request, history, question, model_name, openai_api_key, openai_base_url
+async def arewrite_query(question: str, model_name: str, openai_api_key: str, openai_base_url: str) -> str:
+    llm = await asyncio.to_thread(
+        get_chat_model, model_name, openai_api_key, openai_base_url, request_timeout=15, max_retries=0,
     )
-    response = await chain.ainvoke(inputs)
-    condensed = (response.text or "").strip()
-    return condensed or question
-
-
-def _extract_company_filter_request(
-    question: str,
-    companies: list[str],
-    model_name: str,
-    openai_api_key: str = "",
-    openai_base_url: str = "",
-):
-    # ponytail: 15 秒、不重试是固定值；需要时可做成配置项。
-    llm = get_chat_model(
-        model_name, openai_api_key, openai_base_url,
-        request_timeout=15, max_retries=0,
-    )
-    chain = SELF_QUERY_PROMPT | llm
-    return chain, {"companies": "、".join(companies), "question": question}
-
-
-def extract_company_filter(
-    question: str,
-    companies: list[str],
-    model_name: str,
-    openai_api_key: str = "",
-    openai_base_url: str = "",
-) -> str:
-    """判断问题针对清单中哪家公司，返回该公司名；其余情况一律返回空串。
-
-    模型输出只在与 `companies`（索引内公司名，来自 `list_companies`）完全一致时
-    才被采纳——清单是唯一事实来源，模型说错就当没提取。
-
-    调用失败会**抛出**，由调用方（`app.service._resolve_company`）标记 degraded
-    并降级为不过滤；在这里吞掉异常会让超时看起来像「问题没提到公司」。
-    这次调用是可选增强，所以超时更短、不重试，不让它拖慢每一次提问。
-    """
-
-    if not companies:
-        return ""
-    chain, inputs = _extract_company_filter_request(
-        question, companies, model_name, openai_api_key, openai_base_url
-    )
-    response = chain.invoke(inputs)
-    answer = (response.text or "").strip()
-    return answer if answer in companies else ""
-
-
-async def aextract_company_filter(
-    question: str,
-    companies: list[str],
-    model_name: str,
-    openai_api_key: str = "",
-    openai_base_url: str = "",
-) -> str:
-    if not companies:
-        return ""
-    chain, inputs = await asyncio.to_thread(
-        _extract_company_filter_request, question, companies, model_name, openai_api_key, openai_base_url
-    )
-    response = await chain.ainvoke(inputs)
-    answer = (response.text or "").strip()
-    return answer if answer in companies else ""
+    response = await llm.ainvoke([
+        ("system", "知识库检索未命中。请改用同义词或文档中常见的专业术语重写查询，"
+                   "保留原意、实体、时间、数字和限制条件。只输出一条检索式，不回答问题。"),
+        ("human", question),
+    ])
+    return (response.text or "").strip() or question
 
 
 def _generate_answer_request(

@@ -1181,7 +1181,7 @@ function clearSelectedTurn() {
 // --- process rail ---------------------------------------------------------
 
 const processDefinitions = [
-  ["condense", "问题改写"],
+  ["condense", "意图识别与改写"],
   ["self_query", "条件提取"],
   ["system", "系统问答"],
   ["encode", "问题编码"],
@@ -1365,7 +1365,9 @@ function stageDetail(key, stage) {
     return `识别到「${detail.company || "公司"}」 · ${scope}${duration}`;
   }
   if (key === "condense") {
-    // 有历史才走这一步，展示改写前后的对照。
+    if (stage.status === "degraded") return "识别或改写失败，沿用原查询";
+    if (detail.intent && detail.intent !== "knowledge_search") return `系统问答${duration}`;
+    if (detail.original === detail.standalone) return `保留原查询${duration}`;
     return detail.standalone
       ? `“${detail.original}” → “${detail.standalone}”${duration}`
       : `已改写为独立问题${duration}`;
@@ -1397,6 +1399,8 @@ function updateRunStatusFromJob(job) {
     setRunStatusLoading(true, "正在重排检索结果...");
   } else if (stages.encode && stages.encode.status === "running") {
     setRunStatusLoading(true, "正在编码问题...");
+  } else if (stages.condense?.status === "running") {
+    setRunStatusLoading(true, stages.condense.detail?.reason === "no_hits" ? "正在改写查询并重试..." : "正在识别问题意图...");
   } else if (stages.self_query && stages.self_query.status === "running") {
     setRunStatusLoading(true, "正在识别问题针对的公司...");
   } else if (job.status === "queued") {

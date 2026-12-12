@@ -2,13 +2,11 @@
 
 关于系统本身的问题（支持什么格式、当前接入什么模型、运行版本、知识库里有哪些
 内容）的答案在系统实时状态里，不在知识库文档里——走向量检索会答错或答「无法
-确定」。这里用规则识别这类意图，命中就从实时状态拼答案、直接短路，不占用
-LLM 信号量与读锁。
+确定」。这里由问答链识别意图后，从实时状态拼答案。
 """
 
 from __future__ import annotations
 
-import re
 import subprocess
 from pathlib import Path
 from typing import Any
@@ -41,57 +39,6 @@ def _code_version() -> str:
 
 
 CODE_VERSION = _code_version()
-
-# --- 意图识别 ----------------------------------------------------------------
-# 保守：必须在「问系统属性」才命中（models 要求 什么/哪个/接入 之类靠近 模型，
-# 所以「Transformer 模型为什么好」不会命中）。命中即短路，未命中走正常检索。
-
-_FORMAT_PATTERNS = [
-    r"支持.{0,8}(什么|哪些|的)?(文件)?(格式|类型|后缀)",
-    r"(哪些|什么|支持|有).{0,4}格式",
-    r"格式.{0,4}(有哪些|是什么|支持哪些)",
-    r"(能不能|可以|能否|能).{0,8}(上传|入库|加).{0,6}(视频|音频|文件|mp4|mp3|pdf)",
-]
-_MODEL_PATTERNS = [
-    # 「接入/配置」是模型专属动词；或必须真的问到"模型"这个词。
-    r"(接入|配置|配的|配).{0,8}(什么|哪个|哪款)(模型)?",
-    r"(用的|用什么|用的是|用).{0,4}(什么|哪个).{0,2}(模型|llm|embedding|向量模型|对话模型)",
-    r"(模型|llm|embedding|向量模型|对话模型).{0,6}(是什么|是哪个|用的什么|用什么|有哪些)",
-    r"什么模型",
-    r"(what model|which model)\??$",
-]
-_VERSION_PATTERNS = [
-    r"(运行|当前|部署).{0,8}(版本|commit)",
-    r"版本.{0,4}(是|多少|什么|几)",
-    r"(what version|which version)\??$",
-]
-_KB_PATTERNS = [
-    r"知识库.{0,12}(有哪些|什么内容|多少|几个|清单|列表)",
-    r"库里.{0,8}(有哪些|什么内容|多少|几个|清单|列表)",
-    r"(有哪些|什么内容|什么文档|多少篇|多少文档|几篇|几个文档|文档清单|文档列表)",
-    r"(what.{0,8}(documents|docs|content)|how many documents)\??$",
-]
-
-_INTENT_PATTERNS: list[tuple[str, list[str]]] = [
-    ("formats", _FORMAT_PATTERNS),
-    ("models", _MODEL_PATTERNS),
-    ("version", _VERSION_PATTERNS),
-    ("kb", _KB_PATTERNS),
-]
-
-
-def detect_system_intent(question: str) -> str | None:
-    """返回命中的系统意图，未命中返回 None（走正常检索）。"""
-
-    q = (question or "").strip()
-    if not q:
-        return None
-    for intent, patterns in _INTENT_PATTERNS:
-        for pattern in patterns:
-            if re.search(pattern, q, re.IGNORECASE):
-                return intent
-    return None
-
 
 # --- 答案拼装 ----------------------------------------------------------------
 

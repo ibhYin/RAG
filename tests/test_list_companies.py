@@ -131,10 +131,11 @@ def test_answer_degrades_when_company_list_cannot_be_read(monkeypatch, tmp_path:
     monkeypatch.setattr("app.service.get_embeddings", lambda *args: Embeddings())
     monkeypatch.setattr("app.service.get_vector_store", lambda *args, **kwargs: Store())
     monkeypatch.setattr("app.service.search_bm25", lambda *a, **kw: [])
-    monkeypatch.setattr(
-        "chains.answer_chain.extract_company_filter",
-        lambda *a, **kw: pytest.fail("读不到公司清单时不应调用模型"),
-    )
+    async def plan(question, companies, *args, **kwargs):
+        assert companies == []
+        return None, question, None
+
+    monkeypatch.setattr("chains.answer_chain.aplan_query", plan)
     monkeypatch.setattr("chains.answer_chain.generate_answer", lambda **kw: "答案")
     stages = []
 

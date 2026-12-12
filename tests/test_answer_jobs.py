@@ -204,7 +204,7 @@ async def test_answer_job_streams_partial_answer_into_job(
 
 
 @pytest.mark.anyio
-async def test_retrieval_runs_while_single_model_stream_is_busy(monkeypatch):
+async def test_query_planning_waits_while_single_model_stream_is_busy(monkeypatch):
     from threading import get_ident
     from langchain_core.messages import AIMessageChunk
     from langchain_core.runnables import RunnableGenerator
@@ -242,7 +242,8 @@ async def test_retrieval_runs_while_single_model_stream_is_busy(monkeypatch):
     try:
         await asyncio.wait_for(first_chunk.wait(), 5)
         second = store.create("第二问")
-        await asyncio.wait_for(second_retrieved.wait(), 5)
+        await asyncio.sleep(0)
+        assert not second_retrieved.is_set()
         assert store.get(first["id"])["answer"] == "开始"
         assert store.get(second["id"])["stages"]["answer"]["status"] == "pending"
         assert streams == [1]
@@ -251,6 +252,7 @@ async def test_retrieval_runs_while_single_model_stream_is_busy(monkeypatch):
     finally:
         release.set()
         await asyncio.wait_for(store.drain(), 5)
+    assert second_retrieved.is_set()
     assert streams == [1, 2]
     assert store.get(second["id"])["answer"] == "开始结束"
 
@@ -260,7 +262,15 @@ async def test_web_job_waits_for_shared_model_capacity(monkeypatch):
     from threading import BoundedSemaphore
     from app import service
 
-    shared = BoundedSemaphore(1)
+    attempted = Event()
+
+    class Shared(BoundedSemaphore):
+        def acquire(self, blocking=True, timeout=None):
+            if not blocking:
+                attempted.set()
+            return super().acquire(blocking, timeout)
+
+    shared = Shared(1)
     monkeypatch.setattr(service, "answer_limiter", shared)
     monkeypatch.setattr(service, "list_companies", lambda settings: [])
     hits = [{"rank": 1, "chunk_id": "doc#1", "doc_id": "doc", "title": "示例",
@@ -276,11 +286,8 @@ async def test_web_job_waits_for_shared_model_capacity(monkeypatch):
     with shared:
         job = store.create("等待模型")
 
-        async def wait_for_retrieval():
-            while store.get(job["id"])["stages"]["compress"]["status"] == "pending":
-                await asyncio.sleep(0.01)
-
-        await asyncio.wait_for(wait_for_retrieval(), 3)
+        await asyncio.wait_for(attempted.wait(), 3)
+        assert store.get(job["id"])["stages"]["vector_search"]["status"] == "pending"
         assert store.get(job["id"])["stages"]["answer"]["status"] == "pending"
     await asyncio.wait_for(store.drain(), 3)
     assert store.get(job["id"])["answer"] == "完成"
@@ -399,3 +406,6 @@ def test_async_embedding_and_rerank_leave_single_worker_available(monkeypatch):
         assert calls == ["embed", "rerank"] * 2
 
     asyncio.run(run())
+
+
+pytestmark = pytest.mark.usefixtures("offline_query_plan")

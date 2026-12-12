@@ -29,3 +29,12 @@ def disable_default_access_policy(monkeypatch, tmp_path):
     monkeypatch.setenv("RETRIEVAL_EVAL_FILE", str(tmp_path / "retrieval_eval.jsonl"))
     monkeypatch.setenv("USER_PREFERENCES_FILE", str(tmp_path / "preferences.json"))
     monkeypatch.setattr("rag.vector_store.INDEX_ROOT", tmp_path / "indexes")
+
+
+@pytest.fixture
+def offline_query_plan(monkeypatch):
+    """Keep retrieval and streaming tests independent of the intent model."""
+    async def plan(question, *args, **kwargs):
+        return None, question, None
+
+    monkeypatch.setattr("chains.answer_chain.aplan_query", plan)

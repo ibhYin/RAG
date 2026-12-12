@@ -21,11 +21,11 @@ def _wire(monkeypatch, filtered_hits, unfiltered_hits, company="金达威", comp
             calls["companies"].append(company_filter)
             return filtered_hits if company_filter else unfiltered_hits
 
-    def extract(question, known, **kwargs):
-        calls["extract_questions"].append(question)
+    async def extract(question, known, history, **kwargs):
+        calls["extract_questions"].append((question, history))
         if extract_error is not None:
             raise extract_error
-        return company if known else ""
+        return None, question, company if known else None
 
     def generate(**kwargs):
         calls["answers"].append(kwargs)
@@ -37,7 +37,7 @@ def _wire(monkeypatch, filtered_hits, unfiltered_hits, company="金达威", comp
     monkeypatch.setattr("app.service.get_vector_store", lambda *a, **kw: Store())
     monkeypatch.setattr("app.service.search_bm25", lambda *a, **kw: [])
     monkeypatch.setattr("app.service.list_companies", lambda settings: list(companies))
-    monkeypatch.setattr("chains.answer_chain.extract_company_filter", extract)
+    monkeypatch.setattr("chains.answer_chain.aplan_query", extract)
     monkeypatch.setattr("chains.answer_chain.generate_answer", generate)
     return calls
 
@@ -95,7 +95,7 @@ def test_answer_falls_back_to_all_documents_when_filter_is_empty(monkeypatch):
 
 def test_answer_without_company_keeps_current_behaviour(monkeypatch):
     result, stages, calls = _run(
-        "研发投入是怎么计算的？", monkeypatch, company="",
+        "研发投入是怎么计算的？", monkeypatch, company=None,
         filtered_hits=[], unfiltered_hits=[_hit("hrw#chunk_001", "华润微")],
     )
 
@@ -119,12 +119,7 @@ def test_answer_extract_failure_degrades_and_still_answers(monkeypatch):
 
 
 def test_answer_skips_extraction_when_index_has_no_companies(monkeypatch):
-    def must_not_call(*args, **kwargs):
-        raise AssertionError("没有公司清单时不应调用模型")
-
-    monkeypatch.setattr("chains.answer_chain.extract_company_filter", must_not_call)
     calls = _wire(monkeypatch, filtered_hits=[], unfiltered_hits=[_hit("a#1", "")], companies=())
-    monkeypatch.setattr("chains.answer_chain.extract_company_filter", must_not_call)
     stages = []
 
     result = answer_question(
@@ -138,21 +133,19 @@ def test_answer_skips_extraction_when_index_has_no_companies(monkeypatch):
     assert skipped and skipped[-1]["reason"] == "no_companies"
 
 
-def test_answer_uses_standalone_question_for_extraction(monkeypatch):
-    monkeypatch.setattr(
-        "chains.answer_chain.condense_question", lambda *a, **kw: "金达威2021年研发投入是多少元？",
-    )
+def test_answer_passes_history_to_single_query_call(monkeypatch):
     _, _, calls = _run(
         "它2021年研发投入是多少？", monkeypatch,
         filtered_hits=[_hit("jdw#chunk_001", "金达威")],
         unfiltered_hits=[], history=[{"question": "金达威是做什么的", "answer": "辅酶"}],
     )
 
-    assert calls["extract_questions"] == ["金达威2021年研发投入是多少元？"]
+    assert calls["extract_questions"] == [("它2021年研发投入是多少？", [{"question": "金达威是做什么的", "answer": "辅酶"}])]
     assert calls["companies"] == ["金达威"]
 
 
 def test_system_question_marks_self_query_skipped(monkeypatch):
+    monkeypatch.setattr("chains.answer_chain.aplan_query", AsyncMock(return_value=("version", "", None)))
     stages = []
 
     answer_question(
@@ -196,10 +189,10 @@ def test_answer_job_streams_fallback_notice_before_generation(monkeypatch):
     monkeypatch.setattr("app.service.search_bm25", lambda *a, **kw: [])
     monkeypatch.setattr("app.service.list_companies", lambda settings: ["金达威"])
 
-    async def company(*args, **kwargs):
-        return "金达威"
+    async def company(question, *args, **kwargs):
+        return None, question, "金达威"
 
-    monkeypatch.setattr("chains.answer_chain.aextract_company_filter", company)
+    monkeypatch.setattr("chains.answer_chain.aplan_query", company)
     monkeypatch.setattr("chains.answer_chain.agenerate_answer", slow.generate)
 
     settings = Settings(_env_file=None, max_concurrent_answers=1)
@@ -244,9 +237,8 @@ def test_answer_reports_degraded_when_model_call_really_fails(monkeypatch):
     def failing_get(*args, **kwargs):
         return RunnableLambda(lambda inputs: (_ for _ in ()).throw(TimeoutError("timed out")))
 
-    # 保留真实的 extract_company_filter，只替换模型与检索，让异常从链条里真实抛出。
+    # 保留真实的 aplan_query，只替换模型与检索，让异常从链条里真实抛出。
     monkeypatch.setattr("chains.answer_chain.get_chat_model", failing_get)
-    monkeypatch.setattr("chains.answer_chain.SELF_QUERY_PROMPT", RunnableLambda(lambda inputs: inputs))
     monkeypatch.setattr("app.service.get_embeddings", lambda *a, **kw: Embeddings())
     monkeypatch.setattr("app.service.get_vector_store", lambda *a, **kw: Store())
     monkeypatch.setattr("app.service.search_bm25", lambda *a, **kw: [])
@@ -268,6 +260,7 @@ def test_answer_reports_degraded_when_model_call_really_fails(monkeypatch):
 
 def test_no_fallback_when_company_recall_is_empty_only_because_of_threshold(monkeypatch):
     """该公司召回了切片、只是相似度低于阈值：不应换成全库检索并声称「未找到」。"""
+    monkeypatch.setattr("chains.answer_chain.arewrite_query", AsyncMock(return_value="改写查询"))
     seen = []
 
     class Store:
@@ -282,14 +275,14 @@ def test_no_fallback_when_company_recall_is_empty_only_because_of_threshold(monk
     monkeypatch.setattr("app.service.get_embeddings", lambda *a, **kw: Embeddings())
     monkeypatch.setattr("app.service.get_vector_store", lambda *a, **kw: Store())
     monkeypatch.setattr("app.service.list_companies", lambda settings: ["金达威"])
-    monkeypatch.setattr("chains.answer_chain.extract_company_filter", lambda *a, **kw: "金达威")
+    monkeypatch.setattr("chains.answer_chain.aplan_query", AsyncMock(return_value=(None, "研发投入", "金达威")))
     monkeypatch.setattr("chains.answer_chain.generate_answer", lambda **kw: "答案")
 
     result = answer_question(
         "金达威研发投入是多少？", Settings(_env_file=None), retrieval_method="vector", top_k=5,
     )
 
-    assert seen == ["金达威"], "不应再发起一次无过滤检索"
+    assert seen == ["金达威"] * 3, "重试仍应限定公司"
     assert result["vector_hits"] == []
     assert not result["answer"].startswith("未找到")
 
@@ -323,7 +316,7 @@ def test_fallback_with_rerank_enabled_skips_rerank_without_candidates(monkeypatc
     monkeypatch.setattr("app.service.get_embeddings", lambda *a, **kw: Embeddings())
     monkeypatch.setattr("app.service.get_vector_store", lambda *a, **kw: Store())
     monkeypatch.setattr("app.service.list_companies", lambda settings: ["金达威"])
-    monkeypatch.setattr("chains.answer_chain.extract_company_filter", lambda *a, **kw: "金达威")
+    monkeypatch.setattr("chains.answer_chain.aplan_query", AsyncMock(return_value=(None, "研发投入", "金达威")))
     monkeypatch.setattr("chains.answer_chain.generate_answer", lambda **kw: "答案")
     monkeypatch.setattr("httpx.AsyncClient.post", AsyncMock(side_effect=lambda *a, **kw: posts.append(a) or Response()))
     stages = []

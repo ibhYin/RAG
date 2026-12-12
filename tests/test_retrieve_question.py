@@ -147,3 +147,6 @@ def test_retrieve_question_rejects_a_blank_question(indexed) -> None:
 def test_retrieve_question_rejects_an_unknown_method(indexed) -> None:
     with pytest.raises(ValueError, match="retrieval_method must be"):
         retrieve_question("注意力", settings_for(indexed), retrieval_method="semantic")
+
+
+pytestmark = pytest.mark.usefixtures("offline_query_plan")

@@ -1893,60 +1893,6 @@ async def _stage_slot(slots: asyncio.Semaphore | None, limiter: BoundedSemaphore
             limiter.release()
 
 
-async def _resolve_company(
-    question: str, settings: Settings, report: ProgressCallback,
-    model_slots: asyncio.Semaphore | None, options: dict[str, str],
-) -> str | None:
-    """自查询：判断问题针对索引中哪家公司，返回公司名或 None（不过滤）。
-
-    任何一步失败都落到 None——条件提取是增强，不是问答的前置条件：
-    - 索引里没有公司（空清单）→ 跳过，不花这次模型调用
-    - 模型调用异常 → 标记 degraded，照常无过滤检索
-    - 模型给出清单外的名字 → extract_company_filter 已归一成空串
-
-    仅读取清单后才申请模型名额。
-    """
-
-    from chains.answer_chain import aextract_company_filter, extract_company_filter
-
-    # ponytail: 条件提取与追问改写是两次独立的模型调用。有历史时合并成一次
-    # 结构化输出能省一次调用，但要改 condense 的输出格式与既有替身；需要时再合并。
-    try:
-        companies = await asyncio.to_thread(list_companies, settings)
-    except Exception as exc:
-        # 读不到公司清单不该让问答失败：照常无过滤检索，但把原因留在阶段里。
-        logger.warning("Could not read companies for self-query", exc_info=True)
-        report("self_query", "degraded", error_message=type(exc).__name__)
-        return None
-    if not companies:
-        report("self_query", "skipped", reason="no_companies")
-        return None
-
-    report("self_query", "running", model=settings.llm_model)
-    started = perf_counter()
-    try:
-        async with _stage_slot(model_slots, answer_limiter):
-            if model_slots is None:
-                company = extract_company_filter(question, companies, **options)
-            else:
-                company = await aextract_company_filter(question, companies, **options)
-    except Exception as exc:
-        report(
-            "self_query",
-            "degraded",
-            model=settings.llm_model,
-            duration_ms=round((perf_counter() - started) * 1000),
-            error_message=type(exc).__name__,
-        )
-        return None
-    duration_ms = round((perf_counter() - started) * 1000)
-    if not company:
-        report("self_query", "skipped", duration_ms=duration_ms, reason="no_company")
-        return None
-    report("self_query", "completed", company=company, duration_ms=duration_ms)
-    return company
-
-
 def _compress_hits_for_prompt(
     hits: list[dict[str, object]], settings: Settings, report: ProgressCallback
 ) -> list[dict[str, object]]:
@@ -2044,11 +1990,44 @@ async def answer_question_async(
         if progress is not None:
             progress(stage, status, detail)
 
-    # 系统本身的问题（支持什么格式/当前模型/版本/知识库清单）答案在实时状态里，
-    # 走向量检索会答错。识别命中就直接拼答案短路，不占 LLM 信号量、不占读锁。
-    from app.system_qa import answer_system_intent, detect_system_intent
+    from app.system_qa import answer_system_intent
+    from chains.answer_chain import agenerate_answer, aplan_query, generate_answer
 
-    intent = detect_system_intent(question)
+    options = {
+        "model_name": settings.llm_model,
+        "openai_api_key": settings.openai_api_key,
+        "openai_base_url": settings.openai_base_url,
+    }
+    try:
+        companies = await asyncio.to_thread(list_companies, settings)
+    except Exception as exc:
+        companies = []
+        report("self_query", "degraded", error_message=type(exc).__name__)
+    else:
+        if not companies:
+            report("self_query", "skipped", reason="no_companies")
+
+    async with _stage_slot(model_slots, answer_limiter):
+        report("condense", "running", model=settings.llm_model)
+        if companies:
+            report("self_query", "running", model=settings.llm_model)
+        started = perf_counter()
+        try:
+            intent, retrieval_question, company = await aplan_query(question, companies, history, **options)
+        except Exception as exc:
+            intent, retrieval_question, company = None, question, None
+            report("condense", "degraded", error_type=type(exc).__name__)
+            if companies:
+                report("self_query", "degraded", error_message=type(exc).__name__)
+        else:
+            report("condense", "completed", original=question, standalone=retrieval_question,
+                   intent=intent or "knowledge_search", duration_ms=round((perf_counter() - started) * 1000))
+            if companies:
+                if company:
+                    report("self_query", "completed", company=company)
+                else:
+                    report("self_query", "skipped", reason="no_company")
+
     if intent is not None:
         report("system", "running", intent=intent)
         started = perf_counter()
@@ -2059,7 +2038,7 @@ async def answer_question_async(
             intent=intent,
             duration_ms=round((perf_counter() - started) * 1000),
         )
-        for stage in ("condense", "self_query", "encode", "vector_search", "rerank", "compress", "answer"):
+        for stage in ("encode", "vector_search", "rerank", "compress", "answer"):
             report(stage, "skipped")
         return {
             "question": question,
@@ -2070,55 +2049,52 @@ async def answer_question_async(
             "answer": answer,
         }
 
-    from chains.answer_chain import acondense_question, agenerate_answer, condense_question, generate_answer
+    report("system", "skipped")
 
-    options = {
-        "model_name": settings.llm_model,
-        "openai_api_key": settings.openai_api_key,
-        "openai_base_url": settings.openai_base_url,
-    }
-    retrieval_question = question
-    if history:
-        async with _stage_slot(model_slots, answer_limiter):
-            report("condense", "running", model=settings.llm_model)
-            started = perf_counter()
-            if model_slots is None:
-                retrieval_question = condense_question(history, question, **options)
-            else:
-                retrieval_question = await acondense_question(history, question, **options)
-            report(
-                "condense", "completed", original=question, standalone=retrieval_question,
-                duration_ms=round((perf_counter() - started) * 1000),
-            )
-    else:
-        report("condense", "skipped")
-
-    company = await _resolve_company(retrieval_question, settings, report, model_slots, options)
-
-    async def prepare_context():
-        async def retrieve(company_filter):
+    async def retrieve(query, threshold=effective_threshold, config=settings):
+        async with _stage_slot(retrieval_slots, retrieval_limiter):
             return await _retrieve_ranked(
-                retrieval_question, settings, method, effective_top_k,
-                effective_threshold, candidate_pool, effective_fusion, effective_k,
+                query, config, method, effective_top_k,
+                threshold, candidate_pool, effective_fusion, effective_k,
                 effective_alpha, user, access_policy, access_filter, report,
-                company=company_filter,
+                company=company,
             )
 
-        hits, rerank_detail = await retrieve(company)
-        # 按公司筛选后一条都没召回：模型可能认错了公司，或该公司的文档里确实
-        # 没有这部分内容。放开条件在全部文档里再检索一次，并在回答里说明。
-        # 只看「召回本身」是否为空：召回了内容、只是被相似度阈值滤掉，说明
-        # 该公司有相关材料，不应换成全库结果并声称「未找到」。
-        used_fallback = False
-        if company is not None and rerank_detail.get("recalled") == 0:
-            used_fallback = True
-            report("self_query", "completed", company=company, fallback="unfiltered")
-            hits, rerank_detail = await retrieve(None)
-        prompt_hits = await asyncio.to_thread(_compress_hits_for_prompt, hits, settings, report)
-        return hits, format_vector_hits(prompt_hits), used_fallback, rerank_detail
+    hits, rerank_detail = await retrieve(retrieval_question)
+    # 仅公司条件下零召回时放开筛选，分数不足时仍限定原公司。
+    fallback_company = None
+    if company is not None and rerank_detail.get("recalled") == 0:
+        fallback_company, company = company, None
+        report("self_query", "completed", company=fallback_company, fallback="unfiltered")
+        hits, rerank_detail = await retrieve(retrieval_question)
+
+    if not hits:
+        from chains.answer_chain import arewrite_query
+
+        query = retrieval_question
+        async with _stage_slot(model_slots, answer_limiter):
+            report("condense", "running", model=settings.llm_model, reason="no_hits")
+            try:
+                query = await arewrite_query(retrieval_question, **options)
+            except Exception as exc:
+                report("condense", "degraded", error_type=type(exc).__name__)
+            else:
+                report("condense", "completed", original=retrieval_question, standalone=query)
+        if query != retrieval_question:
+            hits, rerank_detail = await retrieve(query)
+
+        # ponytail: 只对本次查询放宽实际拦截候选的阈值，步长待评测校准。
+        if not hits and rerank_detail["status"] == "completed" and settings.rerank_score_filter_enabled:
+            score = settings.rerank_score_threshold
+            if score and score > 0:
+                relaxed = settings.model_copy(update={"rerank_score_threshold": max(0, round(score - 0.1, 10))})
+                hits, rerank_detail = await retrieve(query, config=relaxed)
+        elif not hits and method == "vector" and effective_threshold > 0:
+            hits, rerank_detail = await retrieve(query, max(0, round(effective_threshold - 0.1, 10)))
 
     async with _stage_slot(retrieval_slots, retrieval_limiter):
-        hits, vector_context, used_fallback, rerank_detail = await prepare_context()
+        prompt_hits = await asyncio.to_thread(_compress_hits_for_prompt, hits, settings, report)
+    vector_context = format_vector_hits(prompt_hits)
     if not hits:
         filtered = rerank_detail["status"] == "completed" and settings.rerank_score_filter_enabled
         report("answer", "skipped", reason="score_filter_empty" if filtered else "no_hits")
@@ -2128,7 +2104,7 @@ async def answer_question_async(
                 "answer": ("检索到的资料没有达到相关性阈值，无法据此回答。请补充关键词或限定查询范围。"
                            if filtered else "知识库中未检索到相关资料。请尝试更换关键词或补充相关文档。")}
 
-    notice = SELF_QUERY_FALLBACK_NOTICE % company if used_fallback else ""
+    notice = SELF_QUERY_FALLBACK_NOTICE % fallback_company if fallback_company else ""
     if notice:
         report("answer", "notice", notice=notice)
     async with _stage_slot(model_slots, answer_limiter):

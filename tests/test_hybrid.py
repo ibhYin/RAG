@@ -1,4 +1,5 @@
 import json
+from unittest.mock import AsyncMock
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from threading import Barrier, Event, Thread
@@ -120,6 +121,7 @@ def test_hybrid_fuses_candidates_and_ignores_threshold(monkeypatch):
 
 
 def test_hybrid_pool_is_clamped_to_top_k(monkeypatch):
+    monkeypatch.setattr("chains.answer_chain.arewrite_query", AsyncMock(return_value="test"))
     captured = {}
 
     class Embeddings:
@@ -350,6 +352,7 @@ def test_hybrid_reports_recall_trace(monkeypatch):
 
 
 def test_hybrid_starts_both_recall_paths_concurrently(monkeypatch):
+    monkeypatch.setattr("chains.answer_chain.arewrite_query", AsyncMock(return_value="改写查询"))
     barrier = Barrier(2)
 
     class Embeddings:
@@ -449,6 +452,7 @@ def test_hybrid_both_paths_fail_returns_structured_failure(monkeypatch):
 
 
 def test_hybrid_normal_empty_results_do_not_degrade(monkeypatch):
+    monkeypatch.setattr("chains.answer_chain.arewrite_query", AsyncMock(return_value="改写查询"))
     class Embeddings:
         def embed_query(self, question):
             return [1.0]
@@ -695,3 +699,6 @@ def test_retrieve_question_hybrid_passes_company_to_bm25(monkeypatch):
 
     assert captured["vector_filter"] == {"company": "金达威"}
     assert captured["bm25_company"] == "金达威"
+
+
+pytestmark = pytest.mark.usefixtures("offline_query_plan")

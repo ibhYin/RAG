@@ -87,7 +87,7 @@ Web 使用 FastAPI 和原生 JavaScript，问答链使用 LangChain，向量和�
 
 | 阶段 | 执行方式 |
 | --- | --- |
-| 追问改写、公司识别 | 按需调用 LangChain `ainvoke()` |
+| 意图识别、追问改写、公司识别 | 每次问答合并调用一次 `ainvoke()`，解析失败时按原问题检索 |
 | 混合检索 | 异步编码问题，同时在线程池执行 BM25。编码完成后在线程池查询 Chroma |
 | 重排、压缩 | 可选的远程重排使用异步 HTTP，本地压缩在线程池执行 |
 | 答案生成 | LangChain `astream()` 接收模型片段，通过 SSE 推送到页面 |
@@ -99,7 +99,7 @@ Web 使用 FastAPI 和原生 JavaScript，问答链使用 LangChain，向量和�
 
 | 环境变量 | 默认值 | 限制范围 |
 | --- | ---: | --- |
-| `MAX_CONCURRENT_ANSWERS` | 3 | 追问改写、公司识别和答案生成共享的模型调用额度 |
+| `MAX_CONCURRENT_ANSWERS` | 3 | 意图识别、查询改写和答案生成共享的模型调用额度 |
 | `MAX_CONCURRENT_RETRIEVALS` | 3 | 同时进行检索、重排和压缩的问答任务数 |
 | `MAX_ANSWER_JOBS` | 10 | 网页问答中等待和运行的任务总数，达到上限后新请求返回 HTTP 429 |
 

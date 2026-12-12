@@ -326,3 +326,6 @@ def test_document_detail_hides_unauthorized_chunks(tmp_path: Path, monkeypatch) 
 
     with pytest.raises(KeyError):
         get_indexed_document(settings, "secret", policy().user_context("alice"))
+
+
+pytestmark = pytest.mark.usefixtures("offline_query_plan")

@@ -121,3 +121,6 @@ def test_compress_disabled_reports_skipped(monkeypatch):
     assert skipped and skipped[-1][1] == "skipped"
     assert skipped[-1][2]["reason"] == "disabled"
     assert captured["vector_context"][0].endswith("text: " + "营收原文一" * 10)
+
+
+pytestmark = pytest.mark.usefixtures("offline_query_plan")

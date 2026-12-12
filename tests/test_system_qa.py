@@ -4,27 +4,27 @@ from app.config import Settings
 from app.system_qa import (
     CODE_VERSION,
     answer_system_intent,
-    detect_system_intent,
 )
 
 
-def test_detect_hits_system_intents() -> None:
-    assert detect_system_intent("支持mp4格式的文档入库吗？") == "formats"
-    assert detect_system_intent("知识库支持哪些文件格式？") == "formats"
-    assert detect_system_intent("现在接入的是什么模型？") == "models"
-    assert detect_system_intent("当前用的是什么向量模型？") == "models"
-    assert detect_system_intent("运行版本是什么？") == "version"
-    assert detect_system_intent("现在部署的是哪个版本？") == "version"
-    assert detect_system_intent("现在的知识库里有哪些内容？") == "kb"
-    assert detect_system_intent("知识库里有多少篇文档？") == "kb"
+@pytest.mark.parametrize("question", [
+    "金达威有哪些主要产品？", "Transformer 是什么模型？", "公司的软件版本是多少？", "财务报表有哪些格式？",
+])
+def test_domain_questions_reach_retrieval(monkeypatch, question):
+    from unittest.mock import AsyncMock
+    from app.service import answer_question
 
-
-def test_detect_does_not_hit_domain_questions() -> None:
-    # 领域问题不应被当成系统问答。
-    assert detect_system_intent("Transformer 模型为什么好？") is None
-    assert detect_system_intent("什么是注意力机制？") is None
-    assert detect_system_intent("知识库里有关 RAG 的文档吗？") is None
-    assert detect_system_intent("pdf 文档的切片策略是什么？") is None
+    plan = AsyncMock(return_value=(None, question, None))
+    retrieve = AsyncMock(return_value=([], {"status": "skipped"}))
+    monkeypatch.setattr("chains.answer_chain.aplan_query", plan)
+    monkeypatch.setattr("chains.answer_chain.arewrite_query", AsyncMock(return_value=question))
+    monkeypatch.setattr("app.service._retrieve_ranked", retrieve)
+    events = []
+    result = answer_question(question, Settings(_env_file=None), progress=lambda *e: events.append(e))
+    assert ("system", "skipped", {}) in events
+    plan.assert_awaited_once()
+    assert retrieve.await_args.args[0] == question
+    assert result["retrieval_method"] == "hybrid"
 
 
 def test_answer_formats_lists_supported_suffixes() -> None:

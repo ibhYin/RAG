@@ -411,3 +411,6 @@ def test_search_bm25_company_and_access_filters_combined(tmp_path):
         knowledge_base_id="default", user=user, access_policy=policy,
     )
     assert {hit["chunk_id"] for hit in hits} == {"hrw#chunk_001", "hrw#chunk_002"}
+
+
+pytestmark = pytest.mark.usefixtures("offline_query_plan")

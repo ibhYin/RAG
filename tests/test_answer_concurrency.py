@@ -76,3 +76,6 @@ def test_answer_generation_does_not_hold_the_knowledge_base_lock(
 
     assert not blocked, "生成答案时仍持有读锁——一次入库就能把全站问答堵死"
     assert not answering.is_alive() and not writer.is_alive()
+
+
+pytestmark = pytest.mark.usefixtures("offline_query_plan")
