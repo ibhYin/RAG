@@ -208,7 +208,7 @@ def test_run_scores_labelled_questions(monkeypatch) -> None:
     result = runner.invoke(app, ["eval", "run", "--k", "1,3"])
 
     assert result.exit_code == 0
-    # 相关切片排第 2：Hit@1 = 0，Hit@3 = 1，MRR = 1/2
+    # 相关切片排第 2：Precision@1 = 0，Precision@3 = 1/3，MRR = 1/2
     assert "已标注 1 / 1 道题" in result.output
     assert "0.500" in result.output
 

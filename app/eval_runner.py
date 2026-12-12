@@ -12,7 +12,7 @@ from __future__ import annotations
 from time import perf_counter
 from math import ceil
 
-from app.eval_metrics import hit_at_k, mean_over_labeled, mrr, recall_at_k
+from app.eval_metrics import mean_over_labeled, mrr, precision_at_k, recall_at_k
 
 
 def run_batch(
@@ -77,8 +77,8 @@ def run_batch(
     labelled = [row for row in rows if row["relevant"]]
     summary: dict[str, float | None] = {}
     for value in ks:
-        summary[f"hit@{value}"] = mean_over_labeled(
-            hit_at_k(row["retrieved"], row["relevant"], value) for row in labelled
+        summary[f"precision@{value}"] = mean_over_labeled(
+            precision_at_k(row["retrieved"], row["relevant"], value) for row in labelled
         )
     summary["mrr"] = mean_over_labeled(
         mrr(row["retrieved"], row["relevant"]) for row in labelled

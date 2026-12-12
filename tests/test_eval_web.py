@@ -224,7 +224,7 @@ def test_run_omits_hit_text_and_passes_ks(monkeypatch, policy_file) -> None:
                     "hits": [{"chunk_id": "a#chunk_001", "text": "很长的正文" * 50}],
                 }
             ],
-            "summary": {"hit@1": 1.0, "mrr": 1.0},
+            "summary": {"precision@1": 1.0, "mrr": 1.0},
             "labelled": 1,
             "total": 1,
             "stale_total": 0,

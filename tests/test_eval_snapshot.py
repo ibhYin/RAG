@@ -115,7 +115,7 @@ def test_build_snapshot_keeps_the_raw_ids_not_computed_metrics() -> None:
 
     assert built["questions"][0]["retrieved"] == ["a#chunk_001"]
     assert built["questions"][0]["elapsed_ms"] == 250.0
-    assert "hit@1" not in built["questions"][0]
+    assert "precision@1" not in built["questions"][0]
 
 
 def test_snapshot_round_trips_through_a_file(tmp_path: Path) -> None:
@@ -244,8 +244,8 @@ def test_doc_level_metrics_survive_a_chunk_level_mismatch() -> None:
 
     report = compare_snapshots(before, after)
 
-    assert report["before"]["hit@1"] == 1.0
+    assert report["before"]["precision@1"] == 1.0
     # 切片级：相关的那片掉出第 1 位了
-    assert report["after"]["hit@1"] == 0.0
+    assert report["after"]["precision@1"] == 0.0
     # 文档级仍然命中：检索到的那片属于同一个文档
-    assert report["doc_level"]["after"]["hit@1"] == 1.0
+    assert report["doc_level"]["after"]["precision@1"] == 1.0

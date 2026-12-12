@@ -4,11 +4,10 @@
 BM25 是无上界的匹配分、hybrid 是 RRF 融合分），而且 hybrid 分支压根忽略
 `similarity_threshold`。所以指标一律只看**排名**。
 
-**为什么以 Hit@K 与 MRR 为主、Recall@K 只作辅助**：标注是人工做的，必然标不全。
+**为什么以 Precision@K 与 MRR 为主、Recall@K 只作辅助**：标注是人工做的，必然标不全。
 只从一套系统的结果里标注（pooling）会让 Recall 系统性偏低——另一套系统召回了标注者
-没见过的好切片，却会被记成漏，**对它系统性不利**。Hit@K 与 MRR 只要求「至少一个判
-相关的出现」，对不完整的相关集天然鲁棒。要做公平对比，标注池必须取两套系统结果的
-并集。
+没见过的好切片，却会被记成漏，**对它系统性不利**。Precision@K 与 MRR 不依赖完整的相关集，
+对不完整标注天然鲁棒。要做公平对比，标注池必须取两套系统结果的并集。
 
 **为什么没有 nDCG**：二值标签加上标注不完整，nDCG 相对 MRR 几乎没有增量。
 
@@ -19,15 +18,19 @@ BM25 是无上界的匹配分、hybrid 是 RRF 融合分），而且 hybrid 分�
 from collections.abc import Iterable
 
 
-def hit_at_k(retrieved: list[str], relevant: Iterable[str], k: int) -> float | None:
-    """前 k 条里有没有任一条判相关。1.0 / 0.0，未标注返回 None。"""
+def precision_at_k(retrieved: list[str], relevant: Iterable[str], k: int) -> float | None:
+    """前 k 条里判相关切片的占比。未标注返回 None。
+
+    k 大于召回列表长度时仍按 k 分母算：检索本来就只能取回 top_k 条，
+    取不满说明后面没有可用结果，不该虚增占比。
+    """
 
     relevant_set = set(relevant)
     if not relevant_set:
         return None
     if k <= 0:
         return 0.0
-    return 1.0 if relevant_set & set(retrieved[:k]) else 0.0
+    return len(relevant_set & set(retrieved[:k])) / k
 
 
 def recall_at_k(retrieved: list[str], relevant: Iterable[str], k: int) -> float | None:

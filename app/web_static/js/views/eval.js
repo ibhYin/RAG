@@ -235,14 +235,14 @@ function renderSummary(payload) {
     + (payload.performance?.recall_degraded
       ? ` 有 ${payload.performance.recall_degraded} 次混合检索发生单路降级，指标不等同完整双路融合。`
       : "")
-    + " Recall@K 是下界——人工标注必然标不全，判断好坏以 Hit@K 与 MRR 为准。";
+    + " Recall@K 是下界——人工标注必然标不全，判断好坏以 Precision@K 与 MRR 为准。";
   el.summary.append(table, note);
 }
 
 function formatMetric(name) {
   if (name === "mrr") return "MRR";
   const [kind, value] = name.split("@");
-  if (kind === "hit") return `Hit@${value}`;
+  if (kind === "precision") return `Precision@${value}`;
   return `Recall@${value}（下界）`;
 }
 

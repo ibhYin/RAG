@@ -290,10 +290,10 @@ def eval_run(
         None, "--save", help="把这次跑批写成快照文件，之后用 eval compare 对比。"
     ),
 ) -> None:
-    """对问题集跑一遍检索，报告 Hit@K / MRR / Recall@K。
+    """对问题集跑一遍检索，报告 Precision@K / MRR / Recall@K。
 
     **未标注的题会被剔除**，不是当成 0 分：「没标」和「一条都没召回对」是两回事。
-    同理 `Recall@K` 是**下界**——人工标注必然标不全——所以判断好坏以 `Hit@K` 与
+    同理 `Recall@K` 是**下界**——人工标注必然标不全——所以判断好坏以 `Precision@K` 与
     `MRR` 为准。
 
     加 `--save 快照.json` 存一份结果，改完代码再跑一份、用 `eval compare` 对比，
@@ -301,7 +301,7 @@ def eval_run(
     """
 
     from app.access import load_access_policy
-    from app.eval_metrics import hit_at_k, mrr, recall_at_k
+    from app.eval_metrics import mrr, precision_at_k, recall_at_k
     from app.eval_runner import run_batch
     from app.eval_store import read_questions
     from app.service import anchor_eval_labels
@@ -354,7 +354,7 @@ def eval_run(
     table = Table(box=None, pad_edge=False)
     table.add_column("问题", overflow="fold")
     for value in ks:
-        table.add_column(f"Hit@{value}", justify="right")
+        table.add_column(f"Precision@{value}", justify="right")
     table.add_column("MRR", justify="right")
     table.add_column(f"Recall@{last_k}", justify="right")
     table.add_column("耗时", justify="right", style="dim")
@@ -364,7 +364,7 @@ def eval_run(
         table.add_row(
             marker + row["question"][:44],
             *[
-                _fmt_number(hit_at_k(row["retrieved"], row["relevant"], value), 2)
+                _fmt_number(precision_at_k(row["retrieved"], row["relevant"], value), 2)
                 for value in ks
             ],
             _fmt_number(mrr(row["retrieved"], row["relevant"]), 2),
@@ -438,8 +438,8 @@ def eval_run(
     for name, value in batch["summary"].items():
         if name == "mrr":
             label = "MRR"
-        elif name.startswith("hit@"):
-            label = f"Hit@{name.split('@')[1]}"
+        elif name.startswith("precision@"):
+            label = f"Precision@{name.split('@')[1]}"
         else:
             label = f"Recall@{name.split('@')[1]}（下界）"
         summary.add_row(label, _fmt_number(value))

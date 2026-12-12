@@ -18,7 +18,7 @@ import subprocess
 from datetime import datetime
 from pathlib import Path
 
-from app.eval_metrics import hit_at_k, mean_over_labeled, mrr, recall_at_k
+from app.eval_metrics import mean_over_labeled, mrr, precision_at_k, recall_at_k
 
 
 logger = logging.getLogger(__name__)
@@ -189,8 +189,8 @@ def _means(questions: list[dict], ks: list[int], level: str) -> dict[str, object
 
     summary: dict[str, object] = {}
     for value in ks:
-        summary[f"hit@{value}"] = mean_over_labeled(
-            hit_at_k(retrieved(row), row[key(row)] or [], value) for row in questions
+        summary[f"precision@{value}"] = mean_over_labeled(
+            precision_at_k(retrieved(row), row[key(row)] or [], value) for row in questions
         )
     summary["mrr"] = mean_over_labeled(
         mrr(retrieved(row), row[key(row)] or []) for row in questions
@@ -207,7 +207,7 @@ def compare_snapshots(before: dict, after: dict) -> dict[str, object]:
     头条是**变好 / 变差 / 不变的题数**，不是均值：题目少的时候，一个均值会被单题
     带飞，看不出真实分布。
 
-    逐题以 MRR 的变化判定（比 Hit@K 细，并列更少）。
+    逐题以 MRR 的变化判定（比 Precision@K 细，并列更少）。
     """
 
     ks = sorted(set(before.get("ks") or []) & set(after.get("ks") or []))
