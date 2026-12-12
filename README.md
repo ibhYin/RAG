@@ -51,6 +51,7 @@ python -m app.main web --host 127.0.0.1 --port 8000
 - **带引用的多轮问答**。结合对话改写追问，展示检索与生成进度，并保留可定位的原文引用。
 - **三种检索模式**。可单独使用向量或 BM25。混合模式并行召回后融合结果，一路出错时继续使用另一路，并在页面显示降级原因。
 - **安全重建索引**。在独立目录构建并校验新索引，成功后原子切换，失败时保留当前索引。
+- **增量入库**。入库前按文件指纹比对，内容与切片参数都没变的文件直接跳过，只重新嵌入有变化的文件。
 
 Web 使用 FastAPI 和原生 JavaScript，问答链使用 LangChain，向量和关键词索引分别使用 Chroma 与 SQLite FTS5。
 
@@ -63,6 +64,8 @@ Web 使用 FastAPI 和原生 JavaScript，问答链使用 LangChain，向量和�
     <img src="assets/ingestion-pipeline-light.svg" alt="文档经过解析、缓存和切片，写入 Chroma 向量库与 BM25 索引">
   </picture>
 </a>
+
+入库前先比对文件指纹（内容加切片参数），未变化的文件跳过加载与向量编码；索引目录中的 `fingerprints.json` 记录这批指纹。
 
 </details>
 

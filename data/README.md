@@ -1,7 +1,7 @@
 # 运行数据
 
 `data/raw/` 保存本机上传或复制的原文件，`data/pending/` 保存待审核文件。
-`data/indexes/<知识库>/generations/<版本>/` 保存独立索引版本（Chroma、BM25、模型清单及解析快照）。
+`data/indexes/<知识库>/generations/<版本>/` 保存独立索引版本（Chroma、BM25、模型清单、文件指纹清单及解析快照）。
 审计记录和评测标注也属于本地运行数据。这些数据不进入 Git。
 36 题评测集的公开副本单独放在 `examples/evaluation-16reports.jsonl`。
 
