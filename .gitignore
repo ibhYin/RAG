@@ -45,6 +45,6 @@ reports/
 
 config/user_preferences.json
 
-# 评估用查询向量缓存与 36 题评估集（只在生成它们的索引下有含义）
+# 评估用查询向量缓存（只在生成它的索引下有含义）
+# 36 题评估集的公开副本在 examples/evaluation-16reports.jsonl
 data/eval-query-cache.json
-data/retrieval_eval_36.jsonl

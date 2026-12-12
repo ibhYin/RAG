@@ -4,6 +4,18 @@
 `evaluation.json` 给出四个问题及应人工核对的证据原句，适合检查首次问答和引用跳转。
 它不是已完成的检索标注，也不是质量基准报告。
 
+`evaluation-16reports.jsonl` 是一次真实对比实验的评测集：16 份 A 股年报、36 道人工复核题
+（精确匹配 / 语义改写 / 跨段多跳各 12 题），每题带相关切片 id 与正文指纹，见根目录
+README「检索评估」。用法：
+
+```sh
+RETRIEVAL_EVAL_FILE="$PWD/examples/evaluation-16reports.jsonl" \
+  python -m app.main eval run --method hybrid --k 1,3,5
+```
+
+切片编号与生成它的那份索引绑定，年报语料不随仓库分发；在自己的语料上这套标注只会
+得到「失效」结论，适合当作格式样例或复现实验的起点，不是通用基准。
+
 在全新克隆中，按根目录 README 安装依赖、准备模型、复制 `.env.example`、将这两份资料复制到 `data/raw/` 后入库。
 选中检索结果的真实 `chunk_id`，通过评估页或 CLI 保存标注，再比较同一语料、同一标注下的快照。
 文档 ID 与源路径有关，不预置跨机器失效的切片编号。
