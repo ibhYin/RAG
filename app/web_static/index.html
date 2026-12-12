@@ -10,19 +10,19 @@
   <body>
     <header class="app-header">
       <div class="brand">
-        <span class="brand-mark" aria-hidden="true">R</span>
+        <span class="brand-mark" aria-hidden="true"></span>
         <div class="brand-text">
           <h1>知识库工作台</h1>
         </div>
       </div>
 
       <nav class="app-nav" aria-label="主导航">
-        <a class="nav-link" href="#/ask" data-route="ask">问答</a>
+        <a class="nav-link" href="#/ask" data-route="ask"><svg class="glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 18l-4 3V6q0-3 3-3h12q3 0 3 3v9q0 3-3 3zM8 9h8m-8 4h5"/></svg>问答</a>
         <a class="nav-link" href="#/library" data-route="library">
-          知识库<span id="nav-library-badge" class="nav-badge" hidden>0</span>
+          <svg class="glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4h4v16H3zM10 4h3v16h-3zM16 5l3-1 3 15-3 1z"/></svg>知识库<span id="nav-library-badge" class="nav-badge" hidden>0</span>
         </a>
         <details class="shell-popover" id="management-menu" hidden>
-          <summary>管理</summary>
+          <summary><svg class="glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h4m4 0h8M4 17h8m4 0h4M8 5h4v4H8zm4 10h4v4h-4z"/></svg>管理</summary>
           <div class="shell-popover-panel management-links">
             <a class="nav-link" id="nav-settings" href="#/settings" data-route="settings">设置</a>
             <a class="nav-link" id="nav-audit" href="#/audit" data-route="audit" hidden>审计</a>
@@ -35,7 +35,7 @@
 
       <div class="header-actions">
         <details class="shell-popover">
-          <summary>系统状态</summary>
+          <summary><svg class="glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12h5l3-8 4 16 3-8h5"/></svg>系统状态</summary>
           <div class="shell-popover-panel system-status-panel">
             <strong>服务与资源</strong>
             <p id="service-summary">正在连接服务…</p>
@@ -104,7 +104,8 @@
       </dialog>
       <div class="ask-layout">
         <aside class="conv-rail" aria-label="对话记录">
-          <button id="new-conversation" class="primary-button conv-new" type="button">新对话</button>
+          <button id="new-conversation" class="primary-button conv-new" type="button"><svg class="glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>新对话</button>
+          <h2 class="history-label">历史对话</h2>
           <div class="item-list conv-list" id="conversation-list" aria-live="polite">
             <div class="loading-state"><span class="loading-spinner" aria-hidden="true"></span><span>加载中</span></div>
           </div>
@@ -135,9 +136,14 @@
 
           <div class="chat-stream" id="chat-stream" aria-live="polite">
             <div class="empty-chat">
-              <span class="empty-mark" aria-hidden="true">RAG</span>
-              <strong>等待提问</strong>
-              <span>答案将引用知识库中的 chunk_id</span>
+              <img class="empty-mark" src="/static/landscape.svg" width="440" height="190" alt="" />
+              <strong>今天想了解什么？</strong>
+              <p>向知识库提问，查看答案和引用原文。</p>
+              <div class="starters" role="group" aria-label="插入提问示例">
+                <button type="button" data-prompt="知识库里有哪些文档？"><svg class="glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 3h10l4 4v14H5zM14 3v6h5M9 13h6m-6 4h4"/></svg>查看文档</button>
+                <button type="button" data-prompt="请列出以下主题的核心要点，并附上原文出处："><svg class="glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16M4 12h12M4 18h8"/></svg>提炼要点</button>
+                <button type="button" data-prompt="请用表格对比以下两项的异同，并标明出处："><svg class="glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 5h7v14H3zM14 5h7v14h-7z"/></svg>对比分析</button>
+              </div>
             </div>
           </div>
 
@@ -212,9 +218,10 @@
 
           <form id="ask-form" class="ask-form">
             <label class="visually-hidden" for="question">问题</label>
-            <textarea id="question" rows="2" placeholder="输入问题，Enter 发送 · Shift+Enter 换行"></textarea>
+            <textarea id="question" rows="2" placeholder="输入你的问题…"></textarea>
+            <span class="key-hint" aria-hidden="true">Enter 发送 · Shift + Enter 换行</span>
             <button id="ask-button" class="send-button" type="submit" title="发送" aria-label="发送">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m22 2-7 20-4-9-9-4Z"/><path d="M22 2 11 13"/></svg>
+              <svg class="glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20V4m-7 7 7-7 7 7"/></svg>
             </button>
           </form>
         </div>
@@ -224,14 +231,14 @@
         <aside class="ask-rail" aria-label="检索过程与上下文">
           <section class="rail-section">
             <div class="section-head">
-              <h2>问答过程</h2>
+              <h2><svg class="glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16M4 12h11M4 19h7M17 16l2 2 4-5"/></svg>问答过程</h2>
               <button id="process-toggle" class="text-button" type="button" aria-expanded="false">展开</button>
             </div>
             <div class="process-list" id="process-list" aria-live="polite"></div>
           </section>
           <section class="rail-section grow">
             <div class="section-head">
-              <h2>检索链路<span id="retrieval-count" class="rail-count"></span></h2>
+              <h2><svg class="glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l10 5-10 5L2 8zM2 12l10 5 10-5M2 16l10 5 10-5"/></svg>检索链路<span id="retrieval-count" class="rail-count"></span></h2>
               <button id="retrieval-toggle" class="text-button" type="button" aria-expanded="false">展开全部</button>
             </div>
             <div class="retrieval-stages" id="retrieval-stages"></div>

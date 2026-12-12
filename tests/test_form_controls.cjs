@@ -271,6 +271,16 @@ const tick = () => new Promise(resolve => setImmediate(resolve));
   };
   const askSource = fs.readFileSync('app/web_static/js/views/ask.js', 'utf8');
   vm.runInContext(askSource.slice(askSource.indexOf('const el =')).replace('export default', 'const askView ='), context);
+  vm.runInContext(askSource.slice(askSource.indexOf('el.chatStream.addEventListener("click"'),
+    askSource.indexOf('el.question.addEventListener("keydown"')), context);
+  const question = document.querySelector('#question');
+  const starter = { closest: () => ({ dataset: { prompt: '提问示例' } }) };
+  document.querySelector('#chat-stream').fire('click', { target: starter });
+  assert.equal(question.value, '提问示例');
+  assert.equal(document.activeElement, question);
+  question.value = '已有草稿';
+  document.querySelector('#chat-stream').fire('click', { target: starter });
+  assert.equal(question.value, '已有草稿\n提问示例');
   context.bindModelSwitcher();
   await context.setupModelSwitcher();
   assert.equal(document.querySelector('#ask-model-open').textContent, 'global-default');

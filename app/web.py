@@ -679,6 +679,8 @@ def _serve_static(path: Path, content_type: str) -> Response:
 
 def _content_type(path: Path) -> str:
     suffix = path.suffix.lower()
+    if suffix == ".svg":
+        return "image/svg+xml"
     if suffix == ".css":
         return "text/css; charset=utf-8"
     if suffix == ".js":

@@ -19,6 +19,7 @@ import { submitAggregate } from "./aggregate.js";
 
 const el = {
   chatStream: document.querySelector("#chat-stream"),
+  welcome: document.querySelector("#chat-stream .empty-chat"),
   runStatus: document.querySelector("#run-status"),
   clearChatButton: document.querySelector("#clear-chat-button"),
   askForm: document.querySelector("#ask-form"),
@@ -267,7 +268,7 @@ function setWorkspaceMode(mode) {
   }
   el.question.placeholder = aggregate
     ? "输入归类主题，例如：检索样本中的违约条款有哪些类别？"
-    : "输入问题，Enter 发送 · Shift+Enter 换行";
+    : "输入你的问题…";
   el.askButton.title = aggregate ? "开始归类统计" : "发送";
   el.askButton.setAttribute("aria-label", el.askButton.title);
 }
@@ -1125,7 +1126,7 @@ function renderRetrieval() {
         : source.status === "failed" ? `检索失败：${source.error || "请查看问答过程"}`
           : source.status === "running" ? "检索中…"
             : source.status === "skipped" ? "本次未执行检索"
-              : "尚未执行检索";
+              : "提问后，可在这里查看召回的文档和排序结果。";
     el.retrievalStages.append(empty);
     return;
   }
@@ -1627,18 +1628,7 @@ function resetChatStream() {
   lastStreamedAnswer = "";
   lastQuestionEl = null;
   clearSelectedTurn();
-  const empty = document.createElement("div");
-  empty.className = "empty-chat";
-  const mark = document.createElement("span");
-  mark.className = "empty-mark";
-  mark.setAttribute("aria-hidden", "true");
-  mark.textContent = "RAG";
-  const title = document.createElement("strong");
-  title.textContent = "等待提问";
-  const detail = document.createElement("span");
-  detail.textContent = "答案将引用知识库中的 chunk_id";
-  empty.append(mark, title, detail);
-  el.chatStream.append(empty);
+  el.chatStream.append(el.welcome);
 
   state.vectorHits = [];
   state.answerJob = null;
@@ -2044,6 +2034,13 @@ export default {
     el.newConversation.addEventListener("click", newConversation);
     // 点某条问答：右侧证据栏切到那一轮的检索切片（再点同一条取消）。
     el.chatStream.addEventListener("click", (event) => {
+      const starter = event.target.closest("button[data-prompt]");
+      if (starter) {
+        const draft = el.question.value;
+        el.question.value = draft ? draft + "\n" + starter.dataset.prompt : starter.dataset.prompt;
+        el.question.focus();
+        return;
+      }
       const message = event.target.closest(".chat-message");
       if (!message || !message._turn) return;
       if (selectedTurnEl === message) {

@@ -25,10 +25,10 @@ assert.equal(text('self_query', {status: 'skipped', detail: {reason: 'no_compani
 assert.match(text('self_query', {status: 'degraded', detail: {error_message: 'Timeout'}}), /提取失败，未按公司筛选 · Timeout/);
 assert.equal(text('self_query', {status: 'pending', detail: {}}), '等待执行');
 
-// 进度栏紧跟在「问题改写」之后列出该阶段，顺序即渲染顺序。
+// 进度栏紧跟在「意图识别与改写」之后列出该阶段，顺序即渲染顺序。
 const listStart = source.indexOf('const processDefinitions = [');
 const list = source.slice(listStart, source.indexOf('];', listStart));
-assert.match(list, /\["condense", "问题改写"\],\s*\["self_query", "条件提取"\]/);
+assert.match(list, /\["condense", "意图识别与改写"\],\s*\["self_query", "条件提取"\]/);
 console.log('self-query stage checks passed');
 
 // 识别公司进行中时，状态行有对应的提示。

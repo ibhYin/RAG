@@ -5,17 +5,17 @@
 .required-mark { color: var(--danger); }
 
 :root {
-  --bg: #f4f3ee;
+  --bg: #f5f7f5;
   --surface: #ffffff;
-  --ink: #211f1c;
-  --ink-soft: #6e6a62;
-  --ink-faint: #a09b91;
-  --line: #e7e4dd;
-  --line-strong: #d6d2c9;
-  --accent: #2e6b4e;
-  --accent-strong: #245741;
-  --accent-soft: #e9f1ec;
-  --accent-line: #c4d8cc;
+  --ink: #172f2e;
+  --ink-soft: #506764;
+  --ink-faint: #647673;
+  --line: #e0e8e5;
+  --line-strong: #c5d4ce;
+  --accent: #12675b;
+  --accent-strong: #104e46;
+  --accent-soft: #e2f2ec;
+  --accent-line: #b2d9cc;
   --danger: #a83c2c;
   --danger-soft: #f8e9e5;
 }
@@ -50,10 +50,10 @@ p {
   display: flex;
   flex-direction: column;
   justify-content: center;
-  gap: 34px;
-  padding: clamp(32px, 7vw, 96px);
-  color: #f5faf7;
-  background: var(--accent-strong);
+  gap: clamp(18px, 3vh, 32px);
+  padding: clamp(32px, 5vw, 78px);
+  color: var(--ink);
+  background: linear-gradient(145deg, #fff8e9, #e4f4eb 65%, #c5e4d9);
   border-right: 1px solid rgba(0, 0, 0, 0.08);
 }
 
@@ -67,20 +67,22 @@ p {
   max-width: 420px;
   margin-top: 12px;
   font-size: 15px;
-  color: rgba(255, 255, 255, 0.82);
+  color: var(--ink-soft);
 }
 
-.brand-mark {
-  display: grid;
-  place-items: center;
-  width: 56px;
-  height: 56px;
-  border: 1px solid rgba(255, 255, 255, 0.42);
-  border-radius: 12px;
-  background: rgba(255, 255, 255, 0.12);
-  color: #fff;
-  font-size: 25px;
-  font-weight: 750;
+.brand-mark, .mobile-brand {
+  width: 48px;
+  height: 48px;
+  background: url("favicon.svg") center/contain no-repeat;
+}
+
+.brand-copy::after {
+  content: "";
+  display: block;
+  width: min(100%, 460px);
+  height: clamp(110px, 22vh, 200px);
+  margin: 3vh auto 0;
+  background: url("landscape.svg") center/contain no-repeat;
 }
 
 .feature-list {
@@ -104,9 +106,9 @@ p {
   place-items: center;
   width: 38px;
   height: 38px;
-  border: 1px solid rgba(255, 255, 255, 0.28);
-  border-radius: 9px;
-  background: rgba(255, 255, 255, 0.1);
+  border-radius: 12px;
+  color: var(--accent);
+  background: #ffffffb3;
 }
 
 .feature-icon svg {
@@ -121,13 +123,13 @@ p {
 
 .feature-list span:last-child {
   font-size: 13px;
-  color: rgba(255, 255, 255, 0.72);
+  color: var(--ink-soft);
 }
 
 .brand-footer {
   margin-top: auto;
   font-size: 12px;
-  color: rgba(255, 255, 255, 0.55);
+  color: var(--ink-soft);
 }
 
 .login-panel {
@@ -137,10 +139,10 @@ p {
 }
 
 .login-card {
-  width: min(390px, 100%);
+  width: min(416px, 100%);
   padding: 34px 30px;
   border: 1px solid var(--line);
-  border-radius: 10px;
+  border-radius: 20px;
   background: var(--surface);
   box-shadow: 0 16px 40px rgba(33, 31, 28, 0.06);
 }
@@ -150,12 +152,6 @@ p {
   width: 42px;
   height: 42px;
   margin-bottom: 20px;
-  place-items: center;
-  border-radius: 9px;
-  background: var(--accent);
-  color: #fff;
-  font-size: 19px;
-  font-weight: 750;
 }
 
 .login-card h2 {
@@ -390,7 +386,7 @@ input:user-invalid {
 }
 
 .guest-entry a {
-  color: var(--brand);
+  color: var(--accent);
   text-decoration: none;
 }
 

@@ -66,6 +66,10 @@ def test_static_responses_are_no_cache() -> None:
 
     assert response.status_code == HTTPStatus.OK
     assert response.headers["cache-control"] == "no-cache"
+    for asset in ("favicon.svg", "landscape.svg"):
+        image = client.get(f"/static/{asset}")
+        assert image.status_code == HTTPStatus.OK
+        assert image.headers["content-type"] == "image/svg+xml"
 
 
 def test_index_redirects_to_login_when_policy_requires_it(tmp_path, monkeypatch) -> None:

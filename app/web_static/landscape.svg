@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 440 190" fill="none">
+  <defs>
+    <linearGradient id="sky" x2="0" y2="1">
+      <stop stop-color="#ffebca"/><stop offset="1" stop-color="#fff9eb" stop-opacity="0"/>
+    </linearGradient>
+    <path id="pine" d="M0 0l-4 14 2-1-5 11 3-1-6 12 9-2v7h2v-7l9 2-6-12 3 1-5-11 2 1z"/>
+    <path id="bird" d="M0 0q6 0 10 6 3-7 10-9" stroke="#225749" stroke-width="1.7" stroke-linecap="round"/>
+    <clipPath id="paper"><path d="M47 26h346l-21 110q-95-4-152 36-65-40-153-36z"/></clipPath>
+  </defs>
+  <circle cx="220" cy="103" r="94" fill="url(#sky)"/>
+  <circle cx="258" cy="59" r="30" fill="#f5a259"/>
+  <path d="M96 51h81m-55-7h34m122 6h51m-64 7h93M51 76h52" stroke="#e4bc85" stroke-linecap="round"/>
+  <use href="#bird" x="179" y="36"/><use href="#bird" transform="translate(205 24) scale(.7)"/><use href="#bird" transform="translate(200 48) scale(.5)"/>
+  <path fill="#103f39" d="M30 103q111-5 190 42 79-47 190-42l-27 45q-94-2-163 35-70-37-163-35z"/>
+  <path fill="#fff2d6" d="M42 99q98-1 178 46 79-47 178-46l-22 45q-93 0-156 34-63-34-156-34z"/>
+  <path stroke="#ce9f65" d="M52 114q94-8 168 49 68-52 168-49M58 130q97 0 162 42 69-43 162-42M62 140q88-4 158 35 70-39 158-35"/>
+  <g clip-path="url(#paper)">
+    <path fill="#a5cabe" d="M51 110l60-35 19 6 29-19 16 5 14-6 35 24 43-16 15 10 33-21 27 24 53 23v70H51z"/>
+    <path fill="#6aa69a" d="M47 104l65-13 27 5 38-16 36 12 16-4 29 8 53-28 29 17 51 9v62H57z"/>
+    <path fill="#d8e8d6" d="M52 98q77-5 151 4h120l-6 68-103 6-99-22z"/>
+    <path fill="#378071" d="M44 88q53-6 108 10l34 12 46 5-38 12 34 49H51zM390 75q-64 4-85 22l-52 12 40 7-50 17-44 45h182z"/>
+    <path fill="#fffbda" d="M206 105h68l-42 4zM218 114h51l-22 3zM192 123h62l-30 5z"/>
+    <path fill="#195e53" d="M41 89q95 9 157 46l34 21-12 20H60zM395 94q-92 21-180 65l11 18 151-12z"/>
+    <path fill="#103f39" d="M44 103q100 19 176 64 86-49 174-66v70l-175 9-160-12z"/>
+    <g fill="#124c43">
+      <use href="#pine" transform="translate(89 57) scale(1.45)"/><use href="#pine" x="112" y="80"/><use href="#pine" x="70" y="71"/>
+      <use href="#pine" transform="translate(351 48) scale(1.6)"/><use href="#pine" x="327" y="74"/><use href="#pine" x="369" y="67"/>
+      <use href="#pine" transform="translate(149 100) scale(.6)"/><use href="#pine" transform="translate(292 98) scale(.7)"/>
+    </g>
+  </g>
+</svg>
