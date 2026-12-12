@@ -170,6 +170,7 @@ class UploadJobStore:
         paths: list[Path],
         structurize: bool = False,
         actor: str = "",
+        sync_digests: dict[str, str] | None = None,
     ) -> dict[str, Any]:
         with self._lock:
             active = [
@@ -189,6 +190,8 @@ class UploadJobStore:
                     raise ValueError(f"File is already queued: {path.name}")
 
             job = self._new_job(filenames, paths, structurize, actor)
+            if sync_digests is not None:
+                job.update(kind="sync", label="目录同步", sync_digests=sync_digests)
             self._jobs[job["id"]] = job
             self._save_locked()
 
@@ -404,6 +407,7 @@ class UploadJobStore:
 
     def _snapshot(self, job: dict[str, Any]) -> dict[str, Any]:
         snapshot = dict(job)
+        snapshot.pop("sync_digests", None)
         snapshot["file_details"] = [
             dict(item) for item in job.get("file_details", [])
         ]
@@ -504,7 +508,7 @@ class UploadJobStore:
             structurize = bool(job.get("structurize", False))
             actor = str(job.get("actor", ""))
 
-        return self.create(filenames, paths, structurize, actor)
+        return self.create(filenames, paths, structurize, actor, sync_digests=job.get("sync_digests"))
 
     def _run(self, job_id: str) -> None:
         from app.service import ingest_files
@@ -565,6 +569,7 @@ class UploadJobStore:
                 progress=progress,
                 should_cancel=should_cancel,
                 continue_on_error=continue_on_error,
+                **({"sync_digests": job["sync_digests"]} if "sync_digests" in job else {}),
             )
         except Exception as exc:
             with self._lock:

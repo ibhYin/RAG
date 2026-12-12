@@ -57,6 +57,12 @@ const el = {
   deleteSelected: document.querySelector("#delete-selected"),
   deleteFeedback: document.querySelector("#document-delete-feedback"),
   rebuild: document.querySelector("#rebuild-index"),
+  syncCheck: document.querySelector("#sync-check"),
+  syncPanel: document.querySelector("#sync-panel"),
+  syncSummary: document.querySelector("#sync-summary"),
+  syncItems: document.querySelector("#sync-items"),
+  syncStart: document.querySelector("#sync-start"),
+  syncNote: document.querySelector("#sync-note"),
   rebuildControls: document.querySelector("#rebuild-controls"),
   rebuildForce: document.querySelector("#rebuild-force"),
 
@@ -937,9 +943,78 @@ function ingestDetail(indexedDocument) {
   return `最近一次入库：${indexedDocument.last_ingested_by}，${formatTime(indexedDocument.last_ingested_at)}`;
 }
 
+let syncing = false;
+const syncLabels = {
+  new: "新增", changed: "内容或配置变化", stale: "疑似残留",
+  unverified: "待核验", missing: "源文件缺失", unchanged: "未变化",
+};
+
+async function syncDirectory(action, planId, item) {
+  if (syncing || !state.identity.isAdmin) return;
+  if (item && !confirm(`确认源目录已挂载且「${item.name}」已删除？将移除该文档的 ${item.chunks} 个索引切片。`)) return;
+  syncing = true;
+  renderMaintenance();
+  el.syncPanel.hidden = false;
+  el.syncStart.hidden = true;
+  el.syncItems.replaceChildren();
+  el.syncNote.textContent = "";
+  el.syncSummary.textContent = "正在核对源文件与索引…";
+  const structurize = el.structurizeCheckbox.checked;
+  try {
+    const result = await requestJson("/api/index-sync", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action, plan_id: planId, doc_id: item?.doc_id, structurize }),
+    });
+    if (action === "sync") {
+      el.syncSummary.textContent = "已加入任务队列。完成后可再次检查更新。";
+      emit("jobs:refresh");
+      return;
+    }
+    if (action === "remove") {
+      el.syncSummary.textContent = `已移除 ${result.deleted} 个切片。请重新检查更新。`;
+      emit("documents:refresh");
+      return;
+    }
+    const counts = Object.entries(syncLabels).map(([key, label]) =>
+      `${label} ${result.items.filter(row => row.status === key).length}`);
+    el.syncSummary.textContent = [result.directory, ...counts].join(" · ");
+    let pending = 0;
+    for (const row of result.items) {
+      if (row.status === "unchanged") continue;
+      const li = document.createElement("li");
+      li.textContent = `${syncLabels[row.status]} · ${row.name}`;
+      if (row.status === "stale") li.append(` （现有 ${row.chunks} 片，参考值 ${row.expected} 片）`);
+      if (row.status === "missing") {
+        const remove = document.createElement("button");
+        remove.type = "button";
+        remove.className = "text-button";
+        remove.textContent = "移除索引";
+        remove.setAttribute("aria-label", `移除 ${row.name} 的索引`);
+        remove.onclick = () => syncDirectory("remove", result.plan_id, row);
+        li.append(" ", remove);
+      } else pending++;
+      el.syncItems.append(li);
+    }
+    el.syncStart.hidden = !pending;
+    el.syncStart.textContent = `开始同步（${pending} 份）`;
+    el.syncStart.onclick = () => syncDirectory("sync", result.plan_id);
+    el.syncNote.textContent = pending
+      ? `使用${structurize ? " MinerU " : "普通"}解析。将重新处理列出的非缺失文件，可能产生费用。仅删除过索引的文件也会重新加入。缺失文件需单独处理。`
+      : "无需写入。源文件缺失时请先检查磁盘挂载，索引不会自动删除。";
+  } catch (error) {
+    el.syncSummary.textContent = error.message;
+  } finally {
+    syncing = false;
+    renderMaintenance();
+  }
+}
+
 function renderMaintenance() {
   const busy = state.jobs.some(job => job.kind === "rebuild" && ["queued", "indexing"].includes(job.status));
   el.rebuildControls.hidden = !state.identity.isAdmin;
+  el.syncCheck.disabled = syncing || busy;
+  el.syncStart.disabled = busy;
+  if (!state.identity.isAdmin) el.syncPanel.hidden = true;
   el.rebuild.disabled = busy;
   document.querySelector("#warning-rebuild").disabled = busy;
   el.rebuild.textContent = busy ? "索引重建中…" : "重建索引";
@@ -1620,6 +1695,11 @@ export default {
       uploadFiles(files);
     });
 
+    el.syncCheck.addEventListener("click", () => syncDirectory("preview"));
+    document.querySelector("#sync-close").onclick = () => {
+      el.syncPanel.hidden = true;
+      el.syncCheck.focus();
+    };
     el.reloadDocumentsButton.addEventListener("click", () => emit("documents:refresh"));
     el.listModeSegment.addEventListener("change", () => {
       const checked = document.querySelector('input[name="doc-list-mode"]:checked');

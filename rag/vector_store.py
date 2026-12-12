@@ -298,6 +298,13 @@ def ingest_documents(
     embedding_batch_size: int = 10,
     retained_doc_ids: set[str] | None = None,
 ) -> Chroma:
+    if not rebuild:
+        return replace_documents(
+            documents, persist_dir, embedding_model, embedding_api_key, embedding_base_url,
+            knowledge_base_id=knowledge_base_id,
+            embedding_batch_size=embedding_batch_size,
+        )
+
     vector_store = get_vector_store(
         persist_dir,
         embedding_model,
@@ -307,12 +314,10 @@ def ingest_documents(
     )
 
     document_ids = [build_vector_id(document) for document in documents]
-    existing_ids: set[str] = set()
-    if rebuild:
-        kwargs: dict[str, object] = {"include": []}
-        if knowledge_base_id:
-            kwargs["where"] = {"knowledge_base_id": knowledge_base_id}
-        existing_ids = set(vector_store.get(**kwargs).get("ids", []))
+    kwargs: dict[str, object] = {"include": []}
+    if knowledge_base_id:
+        kwargs["where"] = {"knowledge_base_id": knowledge_base_id}
+    existing_ids = set(vector_store.get(**kwargs).get("ids", []))
     if documents:
         _add_documents(vector_store, documents, document_ids)
     stale_ids = existing_ids.difference(document_ids)

@@ -7,7 +7,7 @@ from app.config import Settings
 from app.service import ingest_files, list_indexed_documents
 from app.uploads import parse_multipart, safe_filename
 from rag.constants import SUPPORTED_SUFFIXES
-from rag.vector_store import replace_documents
+from rag.vector_store import ingest_documents, replace_documents
 
 
 def multipart(filename: str, content: bytes = b"hello") -> bytes:
@@ -62,7 +62,9 @@ def test_safe_filename_rejects_traversal_only_names() -> None:
         safe_filename("../")
 
 
-def test_replace_documents_removes_only_stale_chunks_after_upsert(
+@pytest.mark.parametrize("write", [replace_documents, ingest_documents])
+def test_write_removes_only_stale_chunks_after_upsert(
+    write,
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     calls = []
@@ -89,7 +91,7 @@ def test_replace_documents_removes_only_stale_chunks_after_upsert(
         )
     ]
 
-    replace_documents(documents, tmp_path, "embedding-model")
+    write(documents, tmp_path, "embedding-model")
 
     assert calls == [
         ("get", {"doc_id": {"$in": ["doc"]}}, []),

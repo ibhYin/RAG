@@ -23,6 +23,7 @@ from app import audit
 from rag.bm25_index import rebuild_bm25_index
 from rag import markdown_cache
 from rag.indexer import build_vector_index
+from rag.index_fingerprint import file_fingerprint, load_fingerprints, write_fingerprints
 from rag.index_manifest import ensure_index_embedding_model, write_index_manifest
 from rag.loaders import load_document_file
 from rag.retriever import (
@@ -244,6 +245,7 @@ def ingest_files(
     progress: FileProgressCallback | None = None,
     should_cancel: Callable[[], bool] | None = None,
     continue_on_error: bool = False,
+    sync_digests: dict[str, str] | None = None,
 ) -> FileIngestResult:
     """Incrementally index uploaded files without rebuilding the whole directory.
 
@@ -276,6 +278,10 @@ def ingest_files(
             ensure_index_embedding_model(
                 settings.chroma_persist_dir, settings.embedding_model
             )
+            from app.sync import params_for
+
+            params = params_for(settings, structurize)
+            updates = {}
             for index, path in enumerate(paths):
                 if should_cancel is not None and should_cancel():
                     cancelled = True
@@ -300,6 +306,13 @@ def ingest_files(
                 notify(detail)
 
                 try:
+                    if sync_digests is not None and (
+                        path.is_symlink() or not path.resolve().is_relative_to(settings.data_dir.resolve())
+                    ):
+                        raise ValueError("同步路径已改变，请重新检查")
+                    digest = file_fingerprint(path, params) if path.is_file() else None
+                    if sync_digests is not None and (not digest or sync_digests.get(str(path)) != digest):
+                        raise ValueError("源文件或配置已改变，请重新检查")
                     if structurize:
                         detail["cache_hit"] = markdown_cache.has_entry(
                             path, MINERU, settings.mineru_model_version
@@ -358,6 +371,12 @@ def ingest_files(
                             f"Uploaded document contained no indexable text: "
                             f"{path.name}"
                         )
+                    if digest:
+                        if file_fingerprint(path, params) != digest:
+                            raise ValueError("解析期间文件已改变，请重新检查")
+                        updates[str(path)] = {
+                            "content_sha256": digest, "params": params, "chunks": len(file_chunks),
+                        }
                     detail["chunks"] = len(file_chunks)
                     detail["status"] = "done"
                     detail["stage"] = "done"
@@ -426,6 +445,9 @@ def ingest_files(
                     settings.embedding_api_key,
                     settings.embedding_base_url,
                 )
+                if updates:
+                    records = load_fingerprints(settings.chroma_persist_dir)
+                    write_fingerprints(settings.chroma_persist_dir, records | updates)
             elif continue_on_error and (failed_files or cancelled):
                 stage = "cancelled" if cancelled else "failed"
                 current_file = ""
@@ -514,7 +536,7 @@ def index_management_store(settings: Settings):
 
 @knowledge_base_lock.mutation()
 def delete_indexed_documents(
-    settings: Settings, doc_ids: list[str], actor: str = ""
+    settings: Settings, doc_ids: list[str], actor: str = "", *, missing_only: bool = False
 ) -> int:
     """Delete every chunk of the given documents from the configured knowledge base."""
 
@@ -559,6 +581,21 @@ def delete_indexed_documents(
                 )
                 summary["chunks"] = int(summary["chunks"]) + 1
 
+            if missing_only:
+                from app.sync import missing_source
+                from rag.splitter import build_doc_id
+
+                for doc_id in clean_doc_ids:
+                    source = str(summaries.get(doc_id, {}).get("source", ""))
+                    if not source or build_doc_id(source) != doc_id or not missing_source(settings.data_dir, Path(source)):
+                        raise ValueError("源文件或索引已变化，请重新检查")
+            # Invalidate before deleting: even a partial delete must not be skipped on re-ingest.
+            records = load_fingerprints(settings.chroma_persist_dir)
+            before = len(records)
+            for summary in summaries.values():
+                records.pop(str(summary["source"]), None)
+            if len(records) != before:
+                write_fingerprints(settings.chroma_persist_dir, records)
             stage = "vector_delete"
             deleted = delete_documents(
                 clean_doc_ids,

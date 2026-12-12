@@ -3583,3 +3583,14 @@ svg {
   overflow: hidden;
   max-height: none;
 }
+
+#sync-items {
+  max-height: 16rem;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  padding-inline-start: 1.4rem;
+  line-height: 1.9;
+}
+
+#sync-items:empty { display: none; }
+#sync-note { font-size: 0.875rem; flex: 1 1 18rem; }

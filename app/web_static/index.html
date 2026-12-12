@@ -248,11 +248,24 @@
       </div>
 
       <div id="library-list-view">
-        <div class="section-actions" id="rebuild-controls">
+        <div class="section-actions" id="rebuild-controls" hidden>
+          <button id="sync-check" class="ghost-button" type="button" aria-controls="sync-panel">检查更新</button>
           <button id="rebuild-index" class="ghost-button" type="button">重建索引</button>
           <label><input id="rebuild-force" type="checkbox" /> 强制重新解析原文件（可能调用解析服务）</label>
           <span id="rebuild-feedback" role="status" aria-live="polite"></span>
         </div>
+        <section id="sync-panel" class="panel" aria-label="目录同步" hidden>
+          <div class="section-head">
+            <h3>目录同步</h3>
+            <button type="button" class="text-button" id="sync-close">收起</button>
+          </div>
+          <p id="sync-summary" role="status"></p>
+          <ul id="sync-items"></ul>
+          <div class="section-actions">
+            <button type="button" class="ghost-button" id="sync-start" hidden>开始同步</button>
+            <span id="sync-note"></span>
+          </div>
+        </section>
         <div class="stats-row" aria-label="索引统计">
           <div class="stat">
             <span class="stat-label">入库文档</span>

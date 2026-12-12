@@ -1410,6 +1410,44 @@ def document_detail(doc_id: str, request: Request, user: UserContext | None = De
     return _json(document)
 
 
+@app.post("/api/index-sync")
+def index_sync(
+    payload: dict[str, object] = Depends(read_json),
+    user: UserContext | None = Depends(get_admin_user),
+) -> JSONResponse:
+    from app.rebuild import safe_error
+    from app.service import delete_indexed_documents
+    from app.sync import preview
+    from app.uploads import get_upload_store
+
+    settings = get_settings()
+    structurize = _read_bool(payload, "structurize")
+    action = payload.get("action")
+    try:
+        plan = preview(settings, structurize)
+        pending = plan.pop("pending")
+        if action == "preview":
+            return _json(plan)
+        if payload.get("plan_id") != plan["plan_id"]:
+            raise ValueError("目录或索引已变化，请重新检查更新")
+        if action == "remove":
+            doc_id = payload.get("doc_id")
+            if not any(row["status"] == "missing" and row["doc_id"] == doc_id for row in plan["items"]):
+                raise ValueError("请先确认缺失的源文件")
+            deleted = delete_indexed_documents(settings, [doc_id], _actor_name(user), missing_only=True)
+            return _json({"deleted": deleted})
+        if action != "sync" or not pending:
+            raise ValueError("没有待同步文件，请重新检查")
+        paths = [Path(source) for source in pending]
+        job = get_upload_store().create(
+            [str(path.relative_to(settings.data_dir)) for path in paths], paths,
+            structurize, _actor_name(user), sync_digests=pending,
+        )
+        return _json(job, status=HTTPStatus.ACCEPTED)
+    except (ValueError, RuntimeError, OSError) as exc:
+        raise RequestError(HTTPStatus.CONFLICT, safe_error(exc, settings)) from exc
+
+
 @app.post("/api/documents/delete-batch")
 def document_delete_batch(
     payload: dict[str, object] = Depends(read_json),

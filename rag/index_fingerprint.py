@@ -31,6 +31,22 @@ def fingerprint_path(persist_dir: Path) -> Path:
     return Path(persist_dir) / FINGERPRINTS_NAME
 
 
+def fingerprint_params(chunk_size, chunk_overlap, knowledge_base_id, structurize,
+                       structurize_provider, mineru_model_version, ocr_model,
+                       embedding_max_input_bytes, ocr_max_pages) -> dict:
+    return {
+        "chunk_size": chunk_size,
+        "chunk_overlap": chunk_overlap,
+        "knowledge_base_id": knowledge_base_id,
+        "structurize": structurize,
+        "structurize_provider": structurize_provider,
+        "mineru_model_version": mineru_model_version,
+        "embedding_max_input_bytes": embedding_max_input_bytes,
+        "ocr_max_pages": ocr_max_pages,
+        "ocr_model": ocr_model,
+    }
+
+
 def file_fingerprint(path: Path, params: dict) -> str:
     """Digest of the file contents plus the params that shape its chunks.
 
@@ -39,7 +55,9 @@ def file_fingerprint(path: Path, params: dict) -> str:
     """
 
     digest = hashlib.sha256()
-    digest.update(Path(path).read_bytes())
+    with Path(path).open("rb") as stream:
+        for block in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(block)
     for key in sorted(params):
         for part in (key, str(params[key])):
             encoded = part.encode("utf-8")

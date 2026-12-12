@@ -177,3 +177,81 @@ def test_lifespan_runs_recovery_and_closes_vector_stores(tmp_path, monkeypatch) 
     # 停机顺序：先停上传线程池，再在写锁下关向量库，最后释放文件锁。
     assert calls.index("executor") < calls.index("closed")
     assert calls[-1] == "lock-out"
+
+
+def test_directory_sync_preview_queue_cleanup_and_missing_file(tmp_path, monkeypatch):
+    from app.uploads import UploadJobStore
+    from rag.index_fingerprint import fingerprint_path
+
+    settings = install_policy(tmp_path, monkeypatch)
+    settings.data_dir = tmp_path / "raw"
+    settings.data_dir.mkdir()
+    settings.chroma_persist_dir = tmp_path / "index"
+    source = settings.data_dir / "note.txt"
+    source.write_text("knowledge base " * 200)
+    (settings.data_dir / "link.txt").symlink_to(settings.access_policy_file)
+    rows = {}
+
+    class Store:
+        def get(self, where, include):
+            assert {"knowledge_base_id": settings.knowledge_base_id} in where.get("$and", [where])
+            return {"ids": list(rows), "metadatas": list(rows.values())}
+
+        def add_documents(self, documents, ids):
+            rows.update(zip(ids, (d.metadata for d in documents)))
+
+        def delete(self, ids):
+            for key in ids:
+                del rows[key]
+
+    queue = UploadJobStore(settings, tmp_path / "jobs.json")
+    monkeypatch.setattr("app.uploads.get_upload_store", lambda: queue)
+    monkeypatch.setattr("app.service.index_management_store", lambda settings: Store())
+    monkeypatch.setattr("rag.vector_store.get_vector_store", lambda *a, **kw: Store())
+    monkeypatch.setattr("app.service.rebuild_bm25_index", lambda *a: None)
+    monkeypatch.setattr("app.audit.record", lambda *a, **kw: None)
+    monkeypatch.setattr(queue._executor, "submit", lambda fn, *args: fn(*args))
+    client = TestClient(web_app)
+    url = "/api/index-sync"
+    assert client.post(url, json={"action": "preview"}).status_code in (401, 403)
+
+    def post(action="preview", **kwargs):
+        return client.post(url, headers=auth_headers("demo-admin"), json={"action": action, **kwargs})
+
+    def check(status):
+        response = post()
+        assert response.status_code == 200, response.text
+        plan = response.json()
+        assert [x["status"] for x in plan["items"]] == [status]
+        return plan["plan_id"]
+
+    def sync(plan):
+        response = post("sync", plan_id=plan)
+        assert response.status_code == 202 and response.json()["status"] == "completed", response.text
+
+    sync(check("new"))
+    assert len(rows) > 1
+    check("unchanged")
+    source.write_text("short")
+    old = check("changed")
+    source.write_text("shorter")
+    assert post("sync", plan_id=old).status_code == 409
+    sync(check("changed"))
+    assert len(rows) == 1
+    meta = next(iter(rows.values()))
+    rows["leftover"] = meta
+    fingerprint_path(settings.chroma_persist_dir).unlink()
+    sync(check("stale"))
+    assert len(rows) == 1
+    check("unchanged")
+    source.unlink()
+    missing = check("missing")
+    assert post("sync", plan_id=missing).status_code == 409 and rows
+    source.write_text("restored")
+    assert post("remove", plan_id=missing, doc_id=meta["doc_id"]).status_code == 409 and rows
+    source.unlink()
+    assert post("remove", plan_id=check("missing"), doc_id=meta["doc_id"]).json()["deleted"] == 1
+    assert not rows
+    assert json.loads(fingerprint_path(settings.chroma_persist_dir).read_text()) == {}
+    source.write_text("shorter")
+    check("new")

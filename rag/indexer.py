@@ -1,3 +1,4 @@
+from collections import Counter
 from pathlib import Path
 
 from langchain_core.documents import Document
@@ -6,7 +7,7 @@ from app.access import load_access_policy
 from rag.index_fingerprint import (
     file_fingerprint,
     load_fingerprints,
-    read_fingerprint_params,
+    fingerprint_params,
     unchanged_paths,
     write_fingerprints,
 )
@@ -67,17 +68,11 @@ def build_vector_index(
     # Fingerprint skip: files whose content and chunk-shaping params both match
     # the previous run are neither loaded nor re-embedded. A skipped file's
     # chunks stay in the index, so rebuild's stale sweep must retain them.
-    skip_params = {
-        "chunk_size": chunk_size,
-        "chunk_overlap": chunk_overlap,
-        "knowledge_base_id": knowledge_base_id,
-        "structurize": structurize,
-        "structurize_provider": structurize_provider,
-        "mineru_model_version": mineru_model_version,
-        "ocr_model": ocr_model,
-    }
+    skip_params = fingerprint_params(
+        chunk_size, chunk_overlap, knowledge_base_id, structurize, structurize_provider,
+        mineru_model_version, ocr_model, embedding_max_input_bytes, ocr_max_pages,
+    )
     stored_fingerprints = load_fingerprints(persist_dir)
-    stored_params = read_fingerprint_params(persist_dir)
     retained_doc_ids: set[str] = set()
     skipped_paths: set[str] = set()
     # Digests of files present this run; always computed so the run records a
@@ -92,7 +87,7 @@ def build_vector_index(
     current_digests = {
         str(path): file_fingerprint(path, skip_params) for path in candidate_paths
     }
-    if stored_params == skip_params and stored_fingerprints:
+    if stored_fingerprints:
         skipped = unchanged_paths(current_digests, stored_fingerprints, skip_params)
         from rag.splitter import build_doc_id
 
@@ -177,18 +172,14 @@ def build_vector_index(
     # Record fingerprints for the files processed this run; skipped files keep
     # their existing entries so they stay skip-eligible next run.
     if current_digests:
-        from rag.index_fingerprint import FINGERPRINTS_NAME, fingerprint_path
-
+        counts = Counter(c.metadata.get("source") for c in chunks)
         records = dict(stored_fingerprints)
-        for path in current_digests:
-            if path in skipped_paths:
-                continue
-            records[path] = {
-                "content_sha256": current_digests[path],
-                "params": skip_params,
-            }
-        # Drop entries for files no longer in the data directory.
-        live_paths = set(current_digests) | skipped_paths
-        records = {path: record for path, record in records.items() if path in live_paths}
+        for path, digest in current_digests.items():
+            if path not in skipped_paths:
+                records[path] = {
+                    "content_sha256": digest, "params": skip_params, "chunks": counts[path],
+                }
+        if rebuild:
+            records = {path: records[path] for path in current_digests}
         write_fingerprints(persist_dir, records)
     return documents, chunks
