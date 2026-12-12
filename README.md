@@ -1,5 +1,7 @@
 # RAG · 可追溯的本地知识库
 
+[![CI](https://github.com/ibhYin/RAG/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/ibhYin/RAG/actions/workflows/ci.yml)
+
 导入中文 PDF、Markdown 或 TXT，围绕文档连续追问。页面实时显示检索进度和逐段生成的答案，点击引用即可回到原文核对。
 
 [快速开始](#快速开始) · [核心能力](#核心能力) · [流式问答](#流式问答) · [检索评估](#检索评估) · [配置与运行边界](#配置与运行边界)
