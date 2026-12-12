@@ -459,6 +459,26 @@
 
         <details class="config-group settings-section">
           <summary>
+            <span class="config-group-title">上下文压缩（LLMLingua-2）</span>
+            <span class="scope-badge" id="config-compress-scope">默认关闭</span>
+          </summary>
+        <fieldset id="config-section-compress" class="config-group" aria-label="上下文压缩" aria-describedby="config-compress-status">
+          <label class="config-field"><input id="config-compress-enabled" type="checkbox" /><span>生成前压缩召回上下文</span></label>
+          <label class="config-field"><span>目标保留比例</span><input id="config-compress-target-rate" type="number" min="0.1" max="0.9" step="0.05" value="0.6" placeholder="0.6" required /></label>
+          <label class="config-field"><span>压缩模型目录</span><input id="config-compress-model-dir" type="text" value="models/llmlingua-2-bert-base-multilingual-cased-meetingbank" placeholder="models/llmlingua-2-bert-base-multilingual-cased-meetingbank" required spellcheck="false" /></label>
+          <p class="config-hint">本地 mBERT 模型对每个召回 chunk 的正文做 token 级保留打分，生成前只保留得分最高的前 N 比例；chunk_id 等元数据不参与压缩，引用定位不受影响。模型加载失败自动回退原文，不阻塞问答。中文语料建议保留比例不低于 0.6；首次启用会加载 ~700MB 权重并略增首 token 延迟。</p>
+        <div class="config-section-actions">
+            <span id="config-compress-status" class="config-status" role="status" aria-live="polite"></span>
+            <div class="config-actions">
+              <button id="config-compress-reset" class="ghost-button" type="button" disabled>放弃本节修改</button>
+              <button id="config-compress-save" class="primary-button" type="button" disabled>保存本节</button>
+            </div>
+          </div>
+        </fieldset>
+        </details>
+
+        <details class="config-group settings-section">
+          <summary>
             <span class="config-group-title">文档解析（MinerU 结构化提取）</span>
             <span class="scope-badge" id="config-mineru-scope">未配置</span>
           </summary>

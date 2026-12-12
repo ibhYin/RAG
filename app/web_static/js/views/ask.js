@@ -1188,6 +1188,7 @@ const processDefinitions = [
   ["encode", "问题编码"],
   ["vector_search", "向量搜索"],
   ["rerank", "模型重排"],
+  ["compress", "上下文压缩"],
   ["answer", "生成答案"],
 ];
 
@@ -1284,11 +1285,29 @@ function stageDetail(key, stage) {
   const duration = detail.duration_ms !== undefined ? ` · ${detail.duration_ms} ms` : "";
   if (stage.status === "pending") return "等待执行";
   if (stage.status === "running") {
+    if (key === "compress") {
+      return `正在压缩 · 保留比例 ${detail.target_rate ?? "—"} · 输入 ${detail.chunks ?? "—"} 块`;
+    }
     return key === "rerank"
       ? `正在调用 ${detail.model || "重排模型"} · 输入 ${detail.input_count ?? "—"} 条`
       : "正在执行";
   }
   if (stage.status === "failed") return "执行失败";
+  if (key === "compress") {
+    const ratio = ` · 保留比例 ${detail.target_rate ?? "—"}`;
+    if (stage.status === "degraded") {
+      return `失败回退 · ${detail.error_message || detail.error_type || "压缩模型不可用"}${duration}`;
+    }
+    if (stage.status === "skipped") {
+      const reasons = { disabled: "功能关闭", no_hits: "没有召回" };
+      return `已跳过 · ${reasons[detail.reason] || detail.reason || "无需压缩"}${duration}`;
+    }
+    const tokens = `${detail.input_tokens ?? "—"} → ${detail.kept_tokens ?? "—"} tokens`;
+    const unchanged = detail.unchanged_chunks
+      ? ` · ${detail.unchanged_chunks} 块未压缩`
+      : "";
+    return `${detail.model || "压缩模型"} · ${detail.chunks ?? "—"} 块 · ${tokens}${ratio}${unchanged}${duration}`;
+  }
   if (key === "rerank") {
     const counts = `${detail.input_count ?? "—"} → ${detail.output_count ?? "—"}`;
     if (stage.status === "degraded") {

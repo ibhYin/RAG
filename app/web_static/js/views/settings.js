@@ -13,6 +13,10 @@ const el = {
   rerankRefreshModels: document.querySelector("#config-rerank-refresh-models"),
   rerankPool: document.querySelector("#config-rerank-pool-size"),
   rerankTimeout: document.querySelector("#config-rerank-timeout"),
+  compressEnabled: document.querySelector("#config-compress-enabled"),
+  compressRate: document.querySelector("#config-compress-target-rate"),
+  compressModelDir: document.querySelector("#config-compress-model-dir"),
+  compressScope: document.querySelector("#config-compress-scope"),
   chunkSize: document.querySelector("#config-chunk-size"),
   chunkOverlap: document.querySelector("#config-chunk-overlap"),
   embeddingMaxInputBytes: document.querySelector("#config-embedding-max-input-bytes"),
@@ -126,6 +130,11 @@ function renderAsrScope(configured) {
   el.asrScope.className = `scope-badge ${configured ? "cloud" : "empty"}`;
 }
 
+function renderCompressScope(enabled) {
+  el.compressScope.textContent = enabled ? "已启用" : "默认关闭";
+  el.compressScope.className = `scope-badge ${enabled ? "cloud" : "empty"}`;
+}
+
 function asrConfigured(loaded) {
   const provider = (loaded && loaded.audio_transcribe_provider) || el.asrProvider.value || "openai";
   if (provider === "aliyun") {
@@ -233,12 +242,22 @@ function collectConfigChanges() {
     const value = Number(fields[key].value);
     if (value !== Number(loaded[key])) changes[key] = value;
   }
+  if (el.compressEnabled.checked !== Boolean(loaded.compress_context_enabled)) {
+    changes.compress_context_enabled = el.compressEnabled.checked;
+  }
+  const compressRate = Number(el.compressRate.value);
+  if (compressRate !== Number(loaded.compress_target_rate)) changes.compress_target_rate = compressRate;
+  if (el.compressModelDir.value.trim() !== (loaded.compress_model_dir || "")) {
+    changes.compress_model_dir = el.compressModelDir.value.trim();
+  }
   return changes;
 }
 
 const fields = {
   rerank_url: el.rerankUrl, rerank_api_key: el.rerankApiKey,
   rerank_pool_size: el.rerankPool, rerank_timeout: el.rerankTimeout,
+  compress_context_enabled: el.compressEnabled, compress_target_rate: el.compressRate,
+  compress_model_dir: el.compressModelDir,
   openai_base_url: el.openaiBaseUrl, openai_api_key: el.openaiApiKey,
   embedding_base_url: el.embeddingBaseUrl, embedding_api_key: el.embeddingApiKey,
   mineru_api_token: el.mineruToken, mineru_model_version: el.mineruVersion,
@@ -252,6 +271,7 @@ const fields = {
 };
 const sections = {
   rerank: ["rerank_url", "rerank_api_key", "rerank_model", "rerank_pool_size", "rerank_timeout"],
+  compress: ["compress_context_enabled", "compress_target_rate", "compress_model_dir"],
   llm: ["openai_base_url", "openai_api_key", "llm_model"],
   embedding: ["embedding_base_url", "embedding_api_key", "embedding_model", "chunk_size", "chunk_overlap", "embedding_max_input_bytes", "embedding_batch_size"],
   mineru: ["mineru_api_token", "clear_mineru_api_token", "mineru_model_version"],
@@ -302,7 +322,8 @@ function applySection(name) {
     if (secretKeys.has(key)) {
       field.value = "";
       field.placeholder = config[`${key}_set`] ? `已配置 ${config[`${key}_hint`]} · 留空保持不变` : "留空保持不变";
-    } else field.value = config[key] ?? field.defaultValue ?? "";
+    } else if (field.type === "checkbox") field.checked = Boolean(config[key]);
+    else field.value = config[key] ?? field.defaultValue ?? "";
   }
   if (pickers[name]) pickers[name].setValue(config[`${name}_model`] || "");
   for (const select of actions[name].group.querySelectorAll("select")) resetSelectSearch(select);
@@ -310,6 +331,7 @@ function applySection(name) {
   toggleAsrFields();
   renderMineruScope(Boolean(config.mineru_api_token_set));
   renderAsrScope(asrConfigured(config));
+  renderCompressScope(Boolean(config.compress_context_enabled));
   renderEmbeddingStatuses();
 }
 

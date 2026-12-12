@@ -220,12 +220,12 @@ def _read_config_updates(payload: dict[str, object]) -> dict[str, str]:
             value = _clean_model_name(payload[field], field)
             if value:
                 updates[field] = value
-    for field in ("rerank_enabled", "rerank_score_filter_enabled"):
+    for field in ("rerank_enabled", "rerank_score_filter_enabled", "compress_context_enabled"):
         if field in payload:
             if not isinstance(payload[field], bool):
                 raise RequestError(HTTPStatus.BAD_REQUEST, f"{field} 必须为布尔值")
             updates[field] = str(payload[field]).lower()
-    for field in ("rerank_timeout", "rerank_score_threshold"):
+    for field in ("rerank_timeout", "rerank_score_threshold", "compress_target_rate"):
         if field in payload:
             value = payload[field]
             if field == "rerank_score_threshold" and value in (None, ""):
@@ -241,6 +241,14 @@ def _read_config_updates(payload: dict[str, object]) -> dict[str, str]:
                 except (ValueError, TypeError):
                     raise RequestError(HTTPStatus.BAD_REQUEST, f"{field} 必须为有限数值")
                 updates[field] = str(number)
+    if "compress_model_dir" in payload:
+        value = payload["compress_model_dir"]
+        if not isinstance(value, str):
+            raise RequestError(HTTPStatus.BAD_REQUEST, "compress_model_dir 必须为字符串")
+        value = value.strip()
+        if not value:
+            raise RequestError(HTTPStatus.BAD_REQUEST, "压缩模型目录不能为空")
+        updates["compress_model_dir"] = value
     if "mineru_api_token" in payload:
         value = payload["mineru_api_token"]
         if not isinstance(value, str):

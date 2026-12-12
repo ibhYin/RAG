@@ -1909,6 +1909,50 @@ def _resolve_company(question: str, settings: Settings, report: ProgressCallback
     return company
 
 
+def _compress_hits_for_prompt(
+    hits: list[dict[str, object]], settings: Settings, report: ProgressCallback
+) -> list[dict[str, object]]:
+    """上下文压缩：生成前对召回正文做 token 级瘦身（可选增强）。
+
+    只压每条命中的 ``text``，chunk_id 等元数据原样保留，引用定位不受影响；
+    返回的副本只用于拼 prompt，``hits`` 本身保持全文（前端展示和跳转用）。
+    任何失败都回退原文并标记 degraded——压缩挂了不能导致答不出。
+    """
+
+    if not settings.compress_context_enabled:
+        report("compress", "skipped", reason="disabled")
+        return hits
+    if not hits:
+        report("compress", "skipped", reason="no_hits")
+        return hits
+    from rag.compressor import compress_chunk_texts
+
+    model_name = Path(settings.compress_model_dir).name
+    report(
+        "compress", "running",
+        model=model_name, target_rate=settings.compress_target_rate, chunks=len(hits),
+    )
+    started = perf_counter()
+    try:
+        texts, detail = compress_chunk_texts(
+            [str(hit.get("text") or "") for hit in hits],
+            model_dir=settings.compress_model_dir,
+            target_rate=settings.compress_target_rate,
+        )
+    except Exception as exc:
+        # 沿用 self_query 的脱敏口径：阶段里只留异常类型，不留原文。
+        logger.warning("Context compression failed; falling back to raw text", exc_info=True)
+        report(
+            "compress", "degraded",
+            model=model_name, duration_ms=round((perf_counter() - started) * 1000),
+            error_message=type(exc).__name__,
+        )
+        return hits
+    detail["duration_ms"] = round((perf_counter() - started) * 1000)
+    report("compress", "completed", **detail)
+    return [{**hit, "text": text} for hit, text in zip(hits, texts)]
+
+
 def answer_question(
     question: str,
     settings: Settings,
@@ -1967,7 +2011,7 @@ def answer_question(
             intent=intent,
             duration_ms=round((perf_counter() - started) * 1000),
         )
-        for stage in ("condense", "self_query", "encode", "vector_search", "rerank", "answer"):
+        for stage in ("condense", "self_query", "encode", "vector_search", "rerank", "compress", "answer"):
             report(stage, "skipped")
         return {
             "question": question,
@@ -2033,14 +2077,16 @@ def answer_question(
         # 调用，一次几十秒。读锁是「有写者在等就阻塞新读者」的写者优先实现，
         # 所以占着读锁等 LLM 会让一次入库把全站问答一起堵住——和上面改写那步
         # 同样的道理，这里此前漏了。hits 已经在锁内取出来，释放锁后再用是安全的。
-        vector_context = format_vector_hits(hits)
-
         if rerank_detail["status"] == "completed" and not hits and settings.rerank_score_filter_enabled:
             report("answer", "skipped", reason="score_filter_empty")
             return {"question": question, "retrieval_method": method,
                     "fusion_method": effective_fusion if method == "hybrid" else None,
                     "vector_context": [], "vector_hits": [],
                     "answer": "没有达到重排分数阈值的证据，请降低阈值或关闭分数过滤后重试。"}
+
+        # 生成前的证据瘦身：只影响喂给模型的内容，vector_hits 保持全文。
+        prompt_hits = _compress_hits_for_prompt(hits, settings, report)
+        vector_context = format_vector_hits(prompt_hits)
 
         from chains.answer_chain import generate_answer
 

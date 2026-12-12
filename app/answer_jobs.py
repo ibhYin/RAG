@@ -18,7 +18,7 @@ logger = logging.getLogger(__name__)
 # 前端对 skipped 已有「已跳过 / -」的展示，不需要动态增删阶段。
 # "system" 是系统问答专用通道（格式/模型/版本/知识库清单），命中时其余阶段报 skipped。
 # "self_query" 是自查询条件提取（问题针对哪家公司），未识别到公司时报 skipped。
-STAGES = ("condense", "self_query", "system", "encode", "vector_search", "rerank", "answer")
+STAGES = ("condense", "self_query", "system", "encode", "vector_search", "rerank", "compress", "answer")
 
 
 def utc_now() -> str:

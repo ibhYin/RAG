@@ -58,6 +58,14 @@ class Settings(BaseSettings):
     rerank_timeout: float = Field(default=10, ge=1, le=60, allow_inf_nan=False)
     rerank_score_filter_enabled: bool = False
     rerank_score_threshold: float | None = Field(default=None, ge=0, le=1, allow_inf_nan=False)
+    # 上下文压缩（LLMLingua-2）：生成前对召回 chunk 正文做 token 级瘦身。
+    # 只压正文，chunk_id 等元数据不动；模型失败由服务层回退原文。
+    compress_context_enabled: bool = False
+    # 保留比例：每条正文保留得分最高的前 N 比例 token；中文压太狠会碎，下限 0.1。
+    compress_target_rate: float = Field(default=0.6, ge=0.1, le=0.9)
+    compress_model_dir: Path = Path(
+        "models/llmlingua-2-bert-base-multilingual-cased-meetingbank"
+    )
     # 聚合统计（语义归类计数）默认参数。
     aggregate_sample_size: int = 200
     aggregate_batch_size: int = 10
@@ -188,8 +196,13 @@ RERANK_CONFIG_FIELDS = (
     "rerank_pool_size", "rerank_timeout", "rerank_score_filter_enabled", "rerank_score_threshold",
 )
 
+COMPRESS_CONFIG_FIELDS = (
+    "compress_context_enabled", "compress_target_rate", "compress_model_dir",
+)
+
 RUNTIME_CONFIG_FIELDS = (
     *RERANK_CONFIG_FIELDS,
+    *COMPRESS_CONFIG_FIELDS,
     "chunk_size",
     "chunk_overlap",
     "embedding_max_input_bytes",
@@ -369,6 +382,9 @@ def runtime_config_view() -> dict[str, object]:
         **{key: getattr(settings, key) for key in RERANK_CONFIG_FIELDS if key != "rerank_api_key"},
         "rerank_api_key_set": bool(settings.rerank_api_key),
         "rerank_api_key_hint": "已配置" if settings.rerank_api_key else "",
+        "compress_context_enabled": settings.compress_context_enabled,
+        "compress_target_rate": settings.compress_target_rate,
+        "compress_model_dir": str(settings.compress_model_dir),
         "chunk_size": settings.chunk_size,
         "chunk_overlap": settings.chunk_overlap,
         "embedding_max_input_bytes": settings.embedding_max_input_bytes,
@@ -429,6 +445,7 @@ def rerank_endpoint_url(value: str) -> str:
 
 CONFIG_SECTIONS = {
     "rerank": set(RERANK_CONFIG_FIELDS),
+    "compress": set(COMPRESS_CONFIG_FIELDS),
     "llm": {"openai_base_url", "openai_api_key", "llm_model"},
     "embedding": {"embedding_base_url", "embedding_api_key", "embedding_model", "chunk_size", "chunk_overlap", "embedding_max_input_bytes", "embedding_batch_size"},
     "mineru": {"mineru_api_token", "clear_mineru_api_token", "mineru_model_version"},

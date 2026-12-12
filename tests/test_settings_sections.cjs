@@ -5,15 +5,15 @@ const vm = require('node:vm');
 const html = fs.readFileSync('app/web_static/index.html', 'utf8');
 const settingsHtml = html.slice(html.indexOf('<section class="page" id="page-settings"'), html.indexOf('<!-- ============================ 审计'));
 const collapsibleSections = [...settingsHtml.matchAll(/<details\b([^>]*)>([\s\S]*?)<\/details>/g)];
-assert.equal(collapsibleSections.length, 6, 'all five configuration sections and index status must collapse');
+assert.equal(collapsibleSections.length, 7, 'all six configuration sections and index status must collapse');
 for (const [index, [, attributes, content]] of collapsibleSections.entries()) {
   assert.doesNotMatch(attributes, /\bopen\b/, 'settings sections must default to collapsed');
   assert.match(content, /^\s*<summary>[\s\S]+?<\/summary>/, 'each section needs a native keyboard-accessible summary');
-  if (index < 5) assert.match(content, new RegExp(`</summary>\\s*<fieldset id="config-section-${['llm', 'embedding', 'rerank', 'mineru', 'asr'][index]}"`));
+  if (index < 6) assert.match(content, new RegExp(`</summary>\\s*<fieldset id="config-section-${['llm', 'embedding', 'rerank', 'compress', 'mineru', 'asr'][index]}"`));
   else assert.match(content, /索引状态/);
 }
 class Element {
-  constructor(id = '') { this.id = id; this.value = ''; this.placeholder = ''; this.textContent = ''; this.dataset = {}; this.children = []; this.disabled = false; this.hidden = false; this.classList = { add() {}, toggle() {} }; }
+  constructor(id = '') { this.id = id; this.value = ''; this.checked = false; this.placeholder = ''; this.textContent = ''; this.dataset = {}; this.children = []; this.disabled = false; this.hidden = false; this.classList = { add() {}, toggle() {} }; }
   append(...children) { this.children.push(...children); }
   replaceChildren(...children) { this.children = children; this.value = ''; }
   addEventListener(type, listener, capture) { (this.listeners ??= {})[type] = { listener, capture }; }
@@ -29,6 +29,8 @@ let saved = {
   embedding_base_url: 'https://old-embed.test/v1', embedding_model: 'embed-old',
   rerank_url: 'https://old-rerank.test/v1/rerank', rerank_model: 'rerank-old',
   rerank_pool_size: 50, rerank_timeout: 10,
+  compress_context_enabled: false, compress_target_rate: 0.6,
+  compress_model_dir: 'models/llmlingua-2-bert-base-multilingual-cased-meetingbank',
   mineru_model_version: 'vlm', audio_transcribe_provider: 'openai', audio_transcribe_base_url: '', audio_transcribe_model: '',
   aliyun_region: 'cn-shanghai', chunk_size: 800, chunk_overlap: 120, embedding_max_input_bytes: 512, embedding_batch_size: 10,
 };
@@ -119,6 +121,23 @@ const node = id => document.querySelector(`#config-${id}`);
   const llmMessage = node('llm-status').textContent;
   context.renderActions('embedding');
   assert.equal(node('llm-status').textContent, llmMessage, 'editing another section must retain save time');
+
+  // 压缩节：勾选 + 改比例按布尔/数值提交，与已保存值一致时不误报 dirty。
+  node('compress-enabled').type = 'checkbox';
+  assert.equal(node('compress-save').disabled, true, 'untouched compress section must stay clean');
+  node('compress-enabled').checked = true;
+  node('compress-target-rate').value = '0.7';
+  context.renderActions('compress');
+  assert.equal(node('compress-save').disabled, false);
+  await context.save('compress');
+  const compressSave = requests.find(r => r.body?.section === 'compress');
+  assert.deepEqual(compressSave.body, {
+    section: 'compress', compress_context_enabled: true, compress_target_rate: 0.7,
+  });
+  assert.match(node('compress-status').textContent, /已保存/);
+  node('compress-enabled').checked = false;
+  context.renderActions('compress');
+  assert.equal(node('compress-save').disabled, false, 'unchecking must mark the section dirty again');
 
   node('openai-base-url').value = 'https://discard.test/v1';
   const beforeDiscard = requests.length;
