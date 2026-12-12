@@ -15,8 +15,10 @@ def test_shared_pipeline_expands_candidates_reranks_outside_lock_and_uses_standa
     @contextmanager
     def read(wait=True):
         held.append(True)
-        try: yield
-        finally: held.pop()
+        try:
+            yield
+        finally:
+            held.pop()
     async def recall(*args, company=None):
         assert held
         question, settings, actual_method, limit = args[:4]

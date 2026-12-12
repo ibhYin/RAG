@@ -25,7 +25,6 @@ def index(tmp_path, monkeypatch):
             chunk_size=200, chunk_overlap=0,
         )
         for chunk in chunks:
-            number = next(counter)
             chunk.metadata.pop("company", None)  # 模拟补写前的存量切片
         collection.add(
             ids=[chunk.metadata["chunk_id"] for chunk in chunks],

@@ -155,7 +155,6 @@ def test_set_document_company_scopes_by_knowledge_base(store) -> None:
 
     set_document_company(["doc"], "金达威", Path("/tmp/chroma"), "model", knowledge_base_id="kb1")
 
-    where = None
     # FakeStore.get 不记录 where；用 update 调用本身断言写入口径：
     assert store._collection.updates
     assert store._collection.updates[0][0] == ["doc#0"]

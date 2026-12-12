@@ -11,7 +11,7 @@ from pathlib import Path
 from fastapi.testclient import TestClient
 
 from app.config import Settings
-from app.web import ARCHITECTURE_PAGE, app as web_app
+from app.web import app as web_app
 from app.web_auth import create_session
 
 
@@ -97,7 +97,7 @@ def test_logout_redirect_clears_session() -> None:
 
 
 def test_architecture_page_requires_admin(tmp_path, monkeypatch) -> None:
-    settings = install_policy(tmp_path, monkeypatch)
+    install_policy(tmp_path, monkeypatch)
     client = TestClient(web_app)
 
     # 无会话 → 401；普通用户（无策略身份）→ 403 语义由 admin 依赖给出
@@ -105,7 +105,6 @@ def test_architecture_page_requires_admin(tmp_path, monkeypatch) -> None:
     assert response.status_code == HTTPStatus.UNAUTHORIZED
 
     # 管理员 + 文件缺失 → 404 与生成提示
-    missing = settings.model_copy()
     monkeypatch.setattr("app.web.ARCHITECTURE_PAGE", tmp_path / "absent.html")
     response = client.get("/architecture", headers=auth_headers("demo-admin"))
     assert response.status_code == HTTPStatus.NOT_FOUND

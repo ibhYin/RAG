@@ -61,7 +61,6 @@ def test_json_body_rejects_oversized_body(monkeypatch) -> None:
 
 
 def test_unhandled_error_details_are_hidden(monkeypatch) -> None:
-    from types import SimpleNamespace
 
     from app.web import app
 

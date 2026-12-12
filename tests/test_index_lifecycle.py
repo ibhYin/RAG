@@ -5,6 +5,10 @@ from types import SimpleNamespace
 
 import pytest
 
+from app import indexes
+from app.config import Settings
+from app.uploads import UploadJobStore
+from rag.index_manifest import write_index_manifest
 from rag import vector_store
 
 
@@ -34,11 +38,6 @@ def test_close_failure_stays_blocked_and_can_retry(tmp_path, monkeypatch):
         vector_store.get_vector_store(directory, 'model')
     vector_store.close_vector_stores(directory)
     assert not vector_store._store_cache
-
-from app import indexes
-from app.config import Settings
-from app.uploads import UploadJobStore
-from rag.index_manifest import write_index_manifest
 
 
 def version(settings, n, *, old=None, status='completed'):

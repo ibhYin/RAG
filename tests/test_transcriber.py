@@ -73,7 +73,6 @@ def test_transcribe_audio_slices_long_audio_and_offsets_timestamps(
     )
 
     calls: list[tuple[float, float]] = []
-    real = transcriber._transcribe_slice
 
     def fake_slice(wav_path, **kwargs):
         start = float(wav_path.stem.split("-")[1])

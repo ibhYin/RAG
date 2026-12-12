@@ -1,4 +1,3 @@
-import json
 from time import monotonic, sleep
 
 import chromadb
@@ -260,7 +259,6 @@ def test_persisted_index_respects_access_filter(tmp_path):
         ],
     )
     from rag.bm25_index import rebuild_bm25_index
-    from app.access import AccessPolicy
 
     rebuild_bm25_index(tmp_path, embedding_model="test")
 

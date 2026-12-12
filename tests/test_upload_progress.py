@@ -3,7 +3,6 @@ from __future__ import annotations
 import time
 from threading import Event
 
-import pytest
 from langchain_core.documents import Document
 
 from app.config import Settings

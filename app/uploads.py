@@ -664,7 +664,6 @@ class UploadJobStore:
             key=lambda job: job["finished_at"],
             reverse=True,
         )
-        keep_ids = {job["id"] for job in finished[:100]}
         for job in finished[100:]:
             self._jobs.pop(job["id"], None)
 

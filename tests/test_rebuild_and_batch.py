@@ -273,7 +273,7 @@ def test_batch_route_checks_admin_and_kb_before_delete(corpus, monkeypatch):
 def test_section_config_rejects_cross_section_and_masked_secret(monkeypatch):
     from fastapi.testclient import TestClient
 
-    from app.web import RequestError, _read_config_updates, app as web_app
+    from app.web import _read_config_updates, app as web_app
 
     monkeypatch.setattr("app.web.get_settings", lambda: Settings(_env_file=None))
     client = TestClient(web_app)

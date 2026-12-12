@@ -260,6 +260,7 @@ def test_run_uses_the_default_ks_when_absent(monkeypatch, policy_file) -> None:
 
     response = client.post("/api/eval/run", json={})
 
+    assert response.status_code == 200
     assert captured["ks"] == [1, 3, 5]
 
 

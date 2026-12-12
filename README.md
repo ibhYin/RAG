@@ -221,9 +221,14 @@ PY
 <summary>开发验证</summary>
 
 ```sh
-python -m pytest -q
+python -m pip install ruff==0.14.10 coverage==7.13.1
+python -m ruff check --target-version py310 app chains rag scripts tests
+python -m coverage run --source=app,chains,rag -m pytest -q
+python -m coverage report --show-missing --skip-empty
 for file in tests/*.cjs; do node "$file" || exit 1; done
 ```
+
+GitHub Actions 的运行摘要展示 `app`、`chains` 和 `rag` 的 Python 行覆盖率，未覆盖行号见 Python 任务日志。Ruff 检查失败会阻止 CI 通过，覆盖率暂不设门槛。
 
 测试使用临时数据和模拟模型。[公开样例回归检查](tests/test_public_demo.py)
 

@@ -127,6 +127,7 @@ def test_answer_skips_extraction_when_index_has_no_companies(monkeypatch):
         progress=lambda stage, status, detail: stages.append((stage, status, detail)),
     )
 
+    assert result["answer"] == "模拟答案"
     assert calls["companies"] == [None]
     skipped = [detail for stage, status, detail in stages
                 if stage == "self_query" and status == "skipped"]

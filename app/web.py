@@ -1234,7 +1234,6 @@ def create_aggregate_job(
     from app.aggregate_jobs import get_aggregate_store
 
     _reject_guest(user, "运行聚合统计")
-    settings = get_settings()
     question_value = payload.get("question", "")
     if not isinstance(question_value, str):
         raise RequestError(HTTPStatus.BAD_REQUEST, "question must be a string")
@@ -1477,7 +1476,6 @@ async def document_upload(
     request: Request, user: UserContext | None = Depends(get_current_user)
 ) -> JSONResponse:
     from app import audit
-    from app.uploads import get_upload_store
 
     _reject_guest(user, "上传文档")
     settings = get_settings()

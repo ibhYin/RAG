@@ -2,7 +2,6 @@
 
 from pathlib import Path
 
-import pytest
 
 from app.config import Settings
 from app.service import list_companies
@@ -38,7 +37,6 @@ def _client(store):
 
 
 def test_list_companies_dedupes_and_sorts(monkeypatch, tmp_path: Path) -> None:
-    import app.service as service_module
 
     metadatas = [
         {"company": "金达威"},
@@ -54,7 +52,6 @@ def test_list_companies_dedupes_and_sorts(monkeypatch, tmp_path: Path) -> None:
 
 
 def test_list_companies_empty_index(monkeypatch, tmp_path: Path) -> None:
-    import app.service as service_module
 
     monkeypatch.setattr("rag.vector_store.metadata_client", lambda directory: _client(FakeVectorStore([])))
     settings = Settings(_env_file=None, chroma_persist_dir=tmp_path)
@@ -63,7 +60,6 @@ def test_list_companies_empty_index(monkeypatch, tmp_path: Path) -> None:
 
 
 def test_list_companies_reads_metadata_once_per_directory(monkeypatch, tmp_path: Path) -> None:
-    import app.service as service_module
 
     reads = []
 
