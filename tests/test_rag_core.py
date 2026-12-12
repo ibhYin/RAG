@@ -617,6 +617,17 @@ def test_cached_query_embeddings_reuses_vectors_and_survives_restart(tmp_path: P
     assert second.embed_query("你好") == [2.0, 0.5, 0.25]
     assert calls == ["你好"], "重启后也必须命中缓存"
 
+    import asyncio
+
+    class AsyncInner(FakeInner):
+        async def aembed_query(self, text):
+            return [3.0]
+
+    async_cache = CachedQueryEmbeddings(AsyncInner(), cache_file)
+    assert asyncio.run(async_cache.aembed_query("你好")) == [2.0, 0.5, 0.25]
+    assert asyncio.run(async_cache.aembed_query("新问题")) == [3.0]
+    assert CachedQueryEmbeddings(FakeInner(), cache_file).embed_query("新问题") == [3.0]
+
     # 换模型要重新取向量：同一文本在不同模型下不可复用。
     class OtherModel(FakeInner):
         model = "another-embed"

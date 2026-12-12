@@ -1,3 +1,4 @@
+import asyncio
 from pathlib import Path
 import sys
 from collections.abc import Callable
@@ -46,6 +47,18 @@ def _history_text(history: list[dict] | None) -> str:
     return "\n".join(lines) or "（无）"
 
 
+def _condense_question_request(
+    history: list[dict] | None,
+    question: str,
+    model_name: str,
+    openai_api_key: str = "",
+    openai_base_url: str = "",
+):
+    llm = get_chat_model(model_name, openai_api_key, openai_base_url)
+    chain = CONDENSE_PROMPT | llm
+    return chain, {"history": _history_text(history), "question": question}
+
+
 def condense_question(
     history: list[dict] | None,
     question: str,
@@ -59,13 +72,43 @@ def condense_question(
     flaky rewrite degrades to today's behaviour instead of breaking retrieval.
     """
 
-    llm = get_chat_model(model_name, openai_api_key, openai_base_url)
-    chain = CONDENSE_PROMPT | llm
-    response = chain.invoke(
-        {"history": _history_text(history), "question": question}
+    chain, inputs = _condense_question_request(
+        history, question, model_name, openai_api_key, openai_base_url
     )
+    response = chain.invoke(inputs)
     condensed = (response.text or "").strip()
     return condensed or question
+
+
+async def acondense_question(
+    history: list[dict] | None,
+    question: str,
+    model_name: str,
+    openai_api_key: str = "",
+    openai_base_url: str = "",
+) -> str:
+    chain, inputs = await asyncio.to_thread(
+        _condense_question_request, history, question, model_name, openai_api_key, openai_base_url
+    )
+    response = await chain.ainvoke(inputs)
+    condensed = (response.text or "").strip()
+    return condensed or question
+
+
+def _extract_company_filter_request(
+    question: str,
+    companies: list[str],
+    model_name: str,
+    openai_api_key: str = "",
+    openai_base_url: str = "",
+):
+    # ponytail: 15 秒、不重试是固定值；需要时可做成配置项。
+    llm = get_chat_model(
+        model_name, openai_api_key, openai_base_url,
+        request_timeout=15, max_retries=0,
+    )
+    chain = SELF_QUERY_PROMPT | llm
+    return chain, {"companies": "、".join(companies), "question": question}
 
 
 def extract_company_filter(
@@ -87,17 +130,52 @@ def extract_company_filter(
 
     if not companies:
         return ""
-    # ponytail: 15 秒、不重试是固定值；需要时可做成配置项。
-    llm = get_chat_model(
-        model_name, openai_api_key, openai_base_url,
-        request_timeout=15, max_retries=0,
+    chain, inputs = _extract_company_filter_request(
+        question, companies, model_name, openai_api_key, openai_base_url
     )
-    chain = SELF_QUERY_PROMPT | llm
-    response = chain.invoke(
-        {"companies": "、".join(companies), "question": question}
-    )
+    response = chain.invoke(inputs)
     answer = (response.text or "").strip()
     return answer if answer in companies else ""
+
+
+async def aextract_company_filter(
+    question: str,
+    companies: list[str],
+    model_name: str,
+    openai_api_key: str = "",
+    openai_base_url: str = "",
+) -> str:
+    if not companies:
+        return ""
+    chain, inputs = await asyncio.to_thread(
+        _extract_company_filter_request, question, companies, model_name, openai_api_key, openai_base_url
+    )
+    response = await chain.ainvoke(inputs)
+    answer = (response.text or "").strip()
+    return answer if answer in companies else ""
+
+
+def _generate_answer_request(
+    question: str,
+    vector_context: list[str],
+    model_name: str,
+    openai_api_key: str = "",
+    openai_base_url: str = "",
+    history: list[dict] | None = None,
+):
+    llm = get_chat_model(model_name, openai_api_key, openai_base_url)
+
+    # 将回答 Prompt 和聊天模型串成 LangChain Runnable。
+    chain = ANSWER_PROMPT | llm
+
+    # 把检索到的上下文和历史注入 Prompt；没有上下文时显式传入“无”。
+    inputs = {
+        "question": question,
+        "vector_context": "\n\n".join(vector_context) or "无",
+        "history": _history_messages(history),
+    }
+
+    return chain, inputs
 
 
 def generate_answer(
@@ -115,23 +193,39 @@ def generate_answer(
     与旧行为一致（不传 on_token 时等价于一次 invoke）。
     """
 
-    llm = get_chat_model(model_name, openai_api_key, openai_base_url)
-
-    # 将回答 Prompt 和聊天模型串成 LangChain Runnable。
-    chain = ANSWER_PROMPT | llm
-
-    # 把检索到的上下文和历史注入 Prompt；没有上下文时显式传入“无”。
-    inputs = {
-        "question": question,
-        "vector_context": "\n\n".join(vector_context) or "无",
-        "history": _history_messages(history),
-    }
-
+    chain, inputs = _generate_answer_request(
+        question, vector_context, model_name, openai_api_key, openai_base_url, history
+    )
     if on_token is None:
         return chain.invoke(inputs).text
 
     parts: list[str] = []
     for chunk in chain.stream(inputs):
+        text = getattr(chunk, "content", "") or ""
+        if not text:
+            continue
+        parts.append(text)
+        on_token(text)
+    return "".join(parts)
+
+
+async def agenerate_answer(
+    question: str,
+    vector_context: list[str],
+    model_name: str,
+    openai_api_key: str = "",
+    openai_base_url: str = "",
+    history: list[dict] | None = None,
+    on_token: Callable[[str], None] | None = None,
+) -> str:
+    chain, inputs = await asyncio.to_thread(
+        _generate_answer_request, question, vector_context, model_name, openai_api_key, openai_base_url, history
+    )
+    if on_token is None:
+        return (await chain.ainvoke(inputs)).text
+
+    parts: list[str] = []
+    async for chunk in chain.astream(inputs):
         text = getattr(chunk, "content", "") or ""
         if not text:
             continue

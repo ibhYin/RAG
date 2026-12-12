@@ -1,6 +1,7 @@
 from contextlib import contextmanager
 
 import pytest
+from unittest.mock import AsyncMock
 
 from app.config import Settings
 from app.service import answer_question, retrieve_question
@@ -12,11 +13,11 @@ def test_shared_pipeline_expands_candidates_reranks_outside_lock_and_uses_standa
     held = []
     queries = []
     @contextmanager
-    def read():
+    def read(wait=True):
         held.append(True)
         try: yield
         finally: held.pop()
-    def recall(*args):
+    async def recall(*args, company=None):
         assert held
         question, settings, actual_method, limit = args[:4]
         assert limit == 50 and actual_method == method
@@ -32,7 +33,7 @@ def test_shared_pipeline_expands_candidates_reranks_outside_lock_and_uses_standa
     monkeypatch.setattr("app.service.knowledge_base_lock.read", read)
     monkeypatch.setattr("app.service._access_context", lambda *a: (None, None))
     monkeypatch.setattr("app.service._retrieve_locked", recall)
-    monkeypatch.setattr("rag.reranker.requests.post", post)
+    monkeypatch.setattr("httpx.AsyncClient.post", AsyncMock(side_effect=post))
     monkeypatch.setattr("chains.answer_chain.condense_question", lambda *a, **kw: "改写后的独立问题")
     monkeypatch.setattr("chains.answer_chain.generate_answer", lambda **kw: "mock answer")
     settings = Settings(_env_file=None, retrieval_method=method, rerank_enabled=True, rerank_api_key="fake")
@@ -54,7 +55,7 @@ def test_aggregate_explicitly_disables_rerank(monkeypatch):
 
 def test_all_filtered_candidates_skip_answer_generation(monkeypatch):
     monkeypatch.setattr("app.service._access_context", lambda *a: (None, None))
-    monkeypatch.setattr("app.service._retrieve_ranked", lambda *a: ([], {"status": "completed"}))
+    monkeypatch.setattr("app.service._retrieve_ranked", AsyncMock(return_value=([], {"status": "completed"})))
     monkeypatch.setattr("chains.answer_chain.generate_answer", lambda **kw: pytest.fail("no evidence, no generation"))
     settings = Settings(_env_file=None, rerank_enabled=True, rerank_score_filter_enabled=True, rerank_score_threshold=.9)
     result = answer_question("解释注意力机制", settings)

@@ -1,6 +1,7 @@
 """SiliconFlow text reranking. Return original hits on a failed request."""
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import math
@@ -9,7 +10,7 @@ import uuid
 from datetime import datetime, timezone
 from time import perf_counter
 
-import requests
+import httpx
 
 from app.config import Settings, rerank_endpoint_url
 
@@ -18,6 +19,10 @@ logger = logging.getLogger(__name__)
 
 
 def rerank_hits(question: str, hits: list[dict], settings: Settings, top_k: int) -> tuple[list[dict], dict]:
+    return asyncio.run(arerank_hits(question, hits, settings, top_k))
+
+
+async def arerank_hits(question: str, hits: list[dict], settings: Settings, top_k: int) -> tuple[list[dict], dict]:
     started = perf_counter()
     detail = {
         "enabled": settings.rerank_enabled, "model": settings.rerank_model,
@@ -69,10 +74,13 @@ def rerank_hits(question: str, hits: list[dict], settings: Settings, top_k: int)
             raise ValueError(message)
         error_type, message = "invalid_response", "重排服务返回的数据不完整或格式错误"
         # ponytail: one request, no SDK/retries; a different provider needs explicit protocol support.
-        with requests.post(rerank_endpoint_url(settings.rerank_url), json=body, headers={
-            "Authorization": f"Bearer {settings.rerank_api_key}",
-            "X-Trace-Id": detail["request_id"],
-        }, timeout=settings.rerank_timeout, allow_redirects=False) as response:
+        async with await asyncio.to_thread(httpx.AsyncClient) as client:
+            response = await client.post(
+                rerank_endpoint_url(settings.rerank_url), json=body, headers={
+                    "Authorization": f"Bearer {settings.rerank_api_key}",
+                    "X-Trace-Id": detail["request_id"],
+                }, timeout=settings.rerank_timeout, follow_redirects=False,
+            )
             detail["http_status"] = response.status_code
             detail["provider_request_id"] = safe_id(response.headers.get("x-siliconcloud-trace-id"))
             if response.status_code != 200:
@@ -126,11 +134,11 @@ def rerank_hits(question: str, hits: list[dict], settings: Settings, top_k: int)
         output = [{**row, "rank": rank} for rank, row in enumerate(ordered[:top_k], 1)]
         detail["filtered_count"] = len(hits) - len(ordered)
         return finish(output, "completed")
-    except requests.Timeout:
+    except httpx.TimeoutException:
         error_type, message = "timeout", "重排请求超时"
-    except requests.exceptions.JSONDecodeError:
+    except json.JSONDecodeError:
         error_type, message = "invalid_response", "重排服务返回了无效 JSON"
-    except requests.RequestException:
+    except httpx.HTTPError:
         error_type, message = "network", "无法连接重排服务"
     except ValueError:
         pass

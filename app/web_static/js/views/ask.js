@@ -80,7 +80,7 @@ let preferencesDirty = false;
 let retrievalWarningKey = "";
 let retrievalDiagnosticValue = "";
 
-// 流式答案：轮询期间不断把 job 里的增量答案重渲染进同一个 article。
+// 流式答案：生成期间不断把 job 里的增量答案重渲染进同一个 article。
 let streamingAnswerEl = null;
 let lastStreamedAnswer = "";
 // 问答过程默认折叠成一行摘要，点「展开」看完整阶段。
@@ -98,8 +98,7 @@ const convState = {
   items: [],
   currentId: "",
   /**
-   * Bumped whenever the user switches conversation. The polling loop compares
-   * it each tick so a late answer cannot paint into a different conversation.
+   * Bumped whenever the user switches conversation. Checked on each update so a late answer cannot paint into a different conversation.
    */
   epoch: 0,
 };
@@ -527,7 +526,7 @@ function elapsedSeconds(job) {
   return ((end - start) / 1000).toFixed(1);
 }
 
-// 轮询期间把增量答案重渲染进同一个 article；没新内容就不重渲染。
+// 生成期间把增量答案重渲染进同一个 article；没新内容就不重渲染。
 function renderStreamingAnswer(text) {
   if (!streamingAnswerEl) {
     streamingAnswerEl = addChatMessage("answer", text);
@@ -610,7 +609,7 @@ function retrievalSource() {
 
 let retrievalStructureKey = "";
 // chunk_id → { card, used }：结构不变时只更新已引用/未引用徽标，不重建 DOM，
-// 免得 300ms 一次的轮询把用户展开的 <details> 收掉。
+// 免得 任务更新把用户展开的 <details> 收掉。
 let retrievalCards = new Map();
 
 function fmt(value, digits = 2) {
@@ -1410,31 +1409,77 @@ function updateRunStatusFromJob(job) {
 // Thrown when the user switched conversation while an answer was in flight.
 class StaleAnswer extends Error {}
 
-async function waitForAnswer(jobId, epoch) {
-  while (true) {
-    if (convState.epoch !== epoch) throw new StaleAnswer();
-    const job = await requestJson(`/api/answer-jobs/${jobId}`);
-    // Re-check after the await: the user may have switched mid-request.
-    if (convState.epoch !== epoch) throw new StaleAnswer();
+let stopAnswerStream = null;
 
-    state.answerJob = job;
-    if (["completed", "degraded"].includes(job.stages?.vector_search?.status)) {
-      state.vectorHits = job.vector_hits || [];
-    }
-    renderRetrieval();
-    // 答案还在生成就边生成边显示（流式）。
-    if (job.status !== "completed" && job.answer) renderStreamingAnswer(job.answer);
-    renderProcess();
-    updateRunStatusFromJob(job);
-    if (job.status === "completed") {
-      finalizeAnswer(job);
-      return job;
-    }
-    if (job.status === "failed") {
-      throw new Error(job.error || "问答处理失败");
-    }
+function applyAnswerJob(job) {
+  state.answerJob = job;
+  if (["completed", "degraded"].includes(job.stages?.vector_search?.status)) {
+    state.vectorHits = job.vector_hits || [];
+  }
+  renderRetrieval();
+  // 答案还在生成就边生成边显示（流式）。
+  if (job.status !== "completed" && job.answer) renderStreamingAnswer(job.answer);
+  renderProcess();
+  updateRunStatusFromJob(job);
+  if (job.status === "completed") {
+    finalizeAnswer(job);
+    return job;
+  }
+  if (job.status === "failed") {
+    throw new Error(job.error || "问答处理失败");
+  }
+}
+
+async function waitForAnswer(jobId, epoch) {
+  const url = `/api/answer-jobs/${jobId}`;
+  if (window.EventSource) {
+    const result = await new Promise((resolve, reject) => {
+      const source = new EventSource(`${url}/events`);
+      function close() {
+        source.close();
+        stopAnswerStream = null;
+      }
+      stopAnswerStream = () => {
+        close();
+        reject(new StaleAnswer());
+      };
+      source.onmessage = ({ data }) => {
+        if (convState.epoch !== epoch) return stopAnswerStream();
+        try {
+          const update = JSON.parse(data);
+          if (typeof update.delta === "string") {
+            state.answerJob.answer += update.delta;
+            state.answerJob.answer_streaming = true;
+            renderStreamingAnswer(state.answerJob.answer);
+            return;
+          }
+          const done = applyAnswerJob(update);
+          if (done) {
+            close();
+            resolve(done);
+          }
+        } catch (error) {
+          close();
+          reject(error);
+        }
+      };
+      source.onerror = () => {
+        close();
+        resolve(null);
+      };
+    });
+    if (result) return result;
+  }
+
+  // SSE 不可用或中途断开时，只查询原任务，避免重复调用模型。
+  while (convState.epoch === epoch) {
+    const job = await requestJson(url);
+    if (convState.epoch !== epoch) throw new StaleAnswer();
+    const done = applyAnswerJob(job);
+    if (done) return done;
     await new Promise((resolve) => setTimeout(resolve, 300));
   }
+  throw new StaleAnswer();
 }
 
 async function ask(event) {
@@ -1469,11 +1514,10 @@ async function ask(event) {
   renderProcess();
   renderRetrievalLoading();
 
-  let epoch = convState.epoch;
+  const epoch = convState.epoch;
   try {
     // 首问时才真正建对话，避免点开页面就留下一堆空对话。
     const conversationId = await ensureConversation();
-    epoch = convState.epoch;
     renderConversations();
 
     const job = await requestJson("/api/answer-jobs", {
@@ -1485,6 +1529,7 @@ async function ask(event) {
         ...params,
       }),
     });
+    if (convState.epoch !== epoch) return;
     state.answerJob = job;
     renderProcess();
     const result = await waitForAnswer(job.id, epoch);
@@ -1499,7 +1544,7 @@ async function ask(event) {
       ? `回答完成（检索降级：仅 ${degradedLabel}）`
       : "回答完成");
   } catch (error) {
-    if (error instanceof StaleAnswer) return;
+    if (convState.epoch !== epoch || error instanceof StaleAnswer) return;
     addChatMessage("error", error.message);
     renderRetrieval();
     setRunStatusLoading(false, "回答失败");
@@ -1515,6 +1560,7 @@ async function ask(event) {
 function clearChat() {
   // 只清空当前对话的显示，不动服务端记录。
   convState.epoch += 1;
+  stopAnswerStream?.();
   resetChatStream();
 }
 
@@ -1599,8 +1645,8 @@ function resetChatStream() {
 
 function selectConversation(conversationId) {
   convState.currentId = conversationId;
-  // Anything still polling for the previous conversation is now stale.
   convState.epoch += 1;
+  stopAnswerStream?.();
   renderConversations();
 }
 
@@ -1687,7 +1733,9 @@ async function openConversation(conversationId) {
 
 async function ensureConversation() {
   if (convState.currentId) return convState.currentId;
+  const epoch = convState.epoch;
   const conversation = await requestJson("/api/conversations", { method: "POST" });
+  if (convState.epoch !== epoch) throw new StaleAnswer();
   convState.currentId = conversation.id;
   return conversation.id;
 }

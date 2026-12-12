@@ -1,9 +1,9 @@
+import asyncio
 import logging
 import re
 import uuid
 from collections.abc import Callable
-from concurrent.futures import ThreadPoolExecutor, as_completed
-from contextlib import contextmanager
+from contextlib import ExitStack, asynccontextmanager, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from time import perf_counter
@@ -47,6 +47,10 @@ from rag.vector_store import (
 logger = logging.getLogger(__name__)
 
 
+class IndexBusy(RuntimeError):
+    pass
+
+
 class KnowledgeBaseLock:
     """Process-local readers/writer lock for the shared knowledge-base state."""
 
@@ -88,7 +92,7 @@ class KnowledgeBaseLock:
         with self._condition:
             while self._writer or self._waiting_writers:
                 if not wait:
-                    raise RuntimeError("索引正在写入，请等待任务完成后重试")
+                    raise IndexBusy("索引正在写入，请等待任务完成后重试")
                 self._condition.wait()
             self._readers += 1
 
@@ -98,6 +102,18 @@ class KnowledgeBaseLock:
             with self._condition:
                 self._readers -= 1
                 self._condition.notify_all()
+
+    @asynccontextmanager
+    async def async_read(self):
+        # 等写锁时不占线程池，避免排队的读者耗尽正在读库的任务所需的线程。
+        with ExitStack() as stack:
+            while True:
+                try:
+                    stack.enter_context(self.read(wait=False))
+                    break
+                except IndexBusy:
+                    await asyncio.sleep(0.05)
+            yield
 
     @contextmanager
     def write(self):
@@ -123,6 +139,7 @@ class KnowledgeBaseLock:
 # block new readers to prevent a stream of questions from starving ingest.
 knowledge_base_lock = KnowledgeBaseLock()
 answer_limiter = BoundedSemaphore(get_settings().max_concurrent_answers)
+retrieval_limiter = BoundedSemaphore(get_settings().max_concurrent_retrievals)
 
 
 @dataclass(frozen=True)
@@ -1235,7 +1252,7 @@ def _company_and_access_filter(
     return {"$and": [access_filter, {"company": company}]}
 
 
-def _retrieve_locked(
+async def _retrieve_locked(
     question: str,
     settings: Settings,
     method: str,
@@ -1277,6 +1294,27 @@ def _retrieve_locked(
     bm25_candidate_count: int | None = None
     recall_detail: dict[str, object] | None = None
 
+    def setup_embeddings():
+        return with_query_cache(get_embeddings(
+            settings.embedding_model, settings.embedding_api_key, settings.embedding_base_url,
+        ))
+
+    async def encode(embeddings):
+        if hasattr(embeddings, "aembed_query"):
+            return await embeddings.aembed_query(question)
+        return await asyncio.to_thread(embeddings.embed_query, question)
+
+    def vector_search(embedding, limit):
+        store = get_vector_store(
+            settings.chroma_persist_dir, settings.embedding_model,
+            settings.embedding_api_key, settings.embedding_base_url,
+        )
+        query_filter = _company_and_access_filter(access_filter, company)
+        filters = {} if query_filter is None else {"filter": query_filter}
+        return build_vector_hits(store.similarity_search_by_vector_with_relevance_scores(
+            embedding, k=limit, **filters
+        ))
+
     if method == "bm25":
         report("encode", "skipped", retrieval_method=method)
         report(
@@ -1286,8 +1324,8 @@ def _retrieve_locked(
             retrieval_method=method,
         )
         started = perf_counter()
-        hits = search_bm25(
-            question,
+        hits = await asyncio.to_thread(
+            search_bm25, question,
             settings.chroma_persist_dir,
             top_k,
             settings.knowledge_base_id,
@@ -1316,28 +1354,16 @@ def _retrieve_locked(
         recall_id = uuid.uuid4().hex
         started = perf_counter()
 
-        def vector_recall() -> dict[str, object]:
+        async def vector_recall() -> dict[str, object]:
             path_started = perf_counter()
             phase = "embedding_setup"
             encode_detail = None
             query_ms = None
             try:
-                embeddings = with_query_cache(
-                    get_embeddings(
-                        settings.embedding_model,
-                        settings.embedding_api_key,
-                        settings.embedding_base_url,
-                    )
-                )
-                vector_store = get_vector_store(
-                    settings.chroma_persist_dir,
-                    settings.embedding_model,
-                    settings.embedding_api_key,
-                    settings.embedding_base_url,
-                )
+                embeddings = await asyncio.to_thread(setup_embeddings)
                 phase = "embedding"
                 encode_started = perf_counter()
-                query_embedding = embeddings.embed_query(question)
+                query_embedding = await encode(embeddings)
                 encode_detail = {
                     "model": settings.embedding_model,
                     "dimensions": len(query_embedding),
@@ -1346,16 +1372,7 @@ def _retrieve_locked(
                 }
                 phase = "vector_query"
                 query_started = perf_counter()
-                query_filter = _company_and_access_filter(access_filter, company)
-                if query_filter is None:
-                    matches = vector_store.similarity_search_by_vector_with_relevance_scores(
-                        query_embedding, k=effective_pool
-                    )
-                else:
-                    matches = vector_store.similarity_search_by_vector_with_relevance_scores(
-                        query_embedding, k=effective_pool, filter=query_filter
-                    )
-                path_hits = build_vector_hits(matches)
+                path_hits = await asyncio.to_thread(vector_search, query_embedding, effective_pool)
                 query_ms = round((perf_counter() - query_started) * 1000)
                 return {
                     "status": "completed", "hits": path_hits,
@@ -1393,18 +1410,11 @@ def _retrieve_locked(
                     "error": _recall_failure("bm25", "bm25_index", exc, settings),
                 }
 
-        results: dict[str, dict[str, object]] = {}
-        with ThreadPoolExecutor(max_workers=2, thread_name_prefix="rag-recall") as executor:
-            futures = {
-                executor.submit(vector_recall): "vector",
-                executor.submit(bm25_recall): "bm25",
-            }
-            for future in as_completed(futures):
-                results[futures[future]] = future.result()
-
+        vector_result, bm25_result = await asyncio.gather(
+            vector_recall(), asyncio.to_thread(bm25_recall)
+        )
+        results = {"vector": vector_result, "bm25": bm25_result}
         wall_ms = round((perf_counter() - started) * 1000)
-        vector_result = results["vector"]
-        bm25_result = results["bm25"]
         vector_hits = list(vector_result.get("hits") or [])
         bm25_hits = list(bm25_result.get("hits") or [])
         vector_ms = vector_result.get("vector_ms")
@@ -1505,23 +1515,10 @@ def _retrieve_locked(
             ],
         }
     else:
-        embeddings = with_query_cache(
-            get_embeddings(
-                settings.embedding_model,
-                settings.embedding_api_key,
-                settings.embedding_base_url,
-            )
-        )
-        vector_store = get_vector_store(
-            settings.chroma_persist_dir,
-            settings.embedding_model,
-            settings.embedding_api_key,
-            settings.embedding_base_url,
-        )
-
+        embeddings = await asyncio.to_thread(setup_embeddings)
         report("encode", "running", model=settings.embedding_model)
         started = perf_counter()
-        query_embedding = embeddings.embed_query(question)
+        query_embedding = await encode(embeddings)
         report(
             "encode",
             "completed",
@@ -1533,16 +1530,7 @@ def _retrieve_locked(
 
         report("vector_search", "running", top_k=top_k, retrieval_method=method)
         started = perf_counter()
-        query_filter = _company_and_access_filter(access_filter, company)
-        if query_filter is None:
-            matches = vector_store.similarity_search_by_vector_with_relevance_scores(
-                query_embedding, k=top_k
-            )
-        else:
-            matches = vector_store.similarity_search_by_vector_with_relevance_scores(
-                query_embedding, k=top_k, filter=query_filter
-            )
-        raw_hits = build_vector_hits(matches)
+        raw_hits = await asyncio.to_thread(vector_search, query_embedding, top_k)
         recall = len(raw_hits)
         hits = [hit for hit in raw_hits if hit["similarity"] >= threshold]
 
@@ -1578,11 +1566,11 @@ def _retrieve_locked(
     return hits
 
 
-def _retrieve_ranked(question, settings, method, top_k, threshold, candidate_pool,
+async def _retrieve_ranked(question, settings, method, top_k, threshold, candidate_pool,
                      fusion_method, fusion_k, fusion_alpha, user, access_policy, access_filter, report,
                      company=None):
     """One lock boundary for every caller: recall inside, remote rerank outside."""
-    from rag.reranker import rerank_hits
+    from rag.reranker import arerank_hits
 
     limit = max(top_k, settings.rerank_pool_size) if settings.rerank_enabled else top_k
     recalled = None
@@ -1598,13 +1586,17 @@ def _retrieve_ranked(question, settings, method, top_k, threshold, candidate_poo
     recall_args = (question, settings, method, limit, threshold, candidate_pool,
                    fusion_method, fusion_k, fusion_alpha, user, access_policy,
                    access_filter, recall_progress)
-    with knowledge_base_lock.read():
-        # 没有公司条件时保持原有调用形态；有条件时才追加 company。
-        hits = (_retrieve_locked(*recall_args, company) if company is not None
-                else _retrieve_locked(*recall_args))
+    async with knowledge_base_lock.async_read():
+        recall = asyncio.create_task(_retrieve_locked(*recall_args, company=company))
+        try:
+            hits = await asyncio.shield(recall)
+        except asyncio.CancelledError:
+            # 取消协程无法停下已开始的 Chroma/BM25 工作，等它们退出再释放读锁。
+            await asyncio.gather(recall, return_exceptions=True)
+            raise
     if settings.rerank_enabled and hits:
         report("rerank", "running", model=settings.rerank_model, input_count=len(hits))
-    output, detail = rerank_hits(question, hits, settings, top_k)
+    output, detail = await arerank_hits(question, hits, settings, top_k)
     report("rerank", detail["status"], **{key: value for key, value in detail.items() if key != "status"},
            vector_hits=output)
     detail = {**detail, "recalled": recalled}
@@ -1658,22 +1650,11 @@ def retrieve_question(
     def report(stage, status, **detail):
         if progress is not None:
             progress(stage, status, detail)
-    hits, _ = _retrieve_ranked(
-            question,
-            settings,
-            method,
-            effective_top_k,
-            effective_threshold,
-            candidate_pool,
-            effective_fusion,
-            effective_k,
-            effective_alpha,
-            user,
-            access_policy,
-            access_filter,
-            report,
-            company=company,
-        )
+    hits, _ = asyncio.run(_retrieve_ranked(
+        question, settings, method, effective_top_k, effective_threshold, candidate_pool,
+        effective_fusion, effective_k, effective_alpha, user, access_policy, access_filter,
+        report, company=company,
+    ))
     return hits
 
 
@@ -1856,7 +1837,29 @@ def anchor_eval_labels(
 SELF_QUERY_FALLBACK_NOTICE = "未找到「%s」的相关内容，以下回答基于全部文档。"
 
 
-def _resolve_company(question: str, settings: Settings, report: ProgressCallback) -> str | None:
+@asynccontextmanager
+async def _stage_slot(slots: asyncio.Semaphore | None, limiter: BoundedSemaphore):
+    if slots is None:
+        # CLI 和同步接口在各自的调用线程内执行。
+        with limiter:
+            yield
+        return
+
+    async with slots:
+        # ponytail: 与同步问答和归类统计共享进程额度。仅跨入口竞争时短轮询，
+        # 若这些入口也迁到同一事件循环，可统一用 asyncio.Semaphore。
+        while not limiter.acquire(blocking=False):
+            await asyncio.sleep(0.05)
+        try:
+            yield
+        finally:
+            limiter.release()
+
+
+async def _resolve_company(
+    question: str, settings: Settings, report: ProgressCallback,
+    model_slots: asyncio.Semaphore | None, options: dict[str, str],
+) -> str | None:
     """自查询：判断问题针对索引中哪家公司，返回公司名或 None（不过滤）。
 
     任何一步失败都落到 None——条件提取是增强，不是问答的前置条件：
@@ -1864,15 +1867,15 @@ def _resolve_company(question: str, settings: Settings, report: ProgressCallback
     - 模型调用异常 → 标记 degraded，照常无过滤检索
     - 模型给出清单外的名字 → extract_company_filter 已归一成空串
 
-    调用方须在 answer_limiter 之内、读锁之外调用（同 condense：这是一次 LLM 调用）。
+    仅读取清单后才申请模型名额。
     """
 
-    from chains.answer_chain import extract_company_filter
+    from chains.answer_chain import aextract_company_filter, extract_company_filter
 
     # ponytail: 条件提取与追问改写是两次独立的模型调用。有历史时合并成一次
     # 结构化输出能省一次调用，但要改 condense 的输出格式与既有替身；需要时再合并。
     try:
-        companies = list_companies(settings)
+        companies = await asyncio.to_thread(list_companies, settings)
     except Exception as exc:
         # 读不到公司清单不该让问答失败：照常无过滤检索，但把原因留在阶段里。
         logger.warning("Could not read companies for self-query", exc_info=True)
@@ -1885,13 +1888,11 @@ def _resolve_company(question: str, settings: Settings, report: ProgressCallback
     report("self_query", "running", model=settings.llm_model)
     started = perf_counter()
     try:
-        company = extract_company_filter(
-            question,
-            companies,
-            model_name=settings.llm_model,
-            openai_api_key=settings.openai_api_key,
-            openai_base_url=settings.openai_base_url,
-        )
+        async with _stage_slot(model_slots, answer_limiter):
+            if model_slots is None:
+                company = extract_company_filter(question, companies, **options)
+            else:
+                company = await aextract_company_filter(question, companies, **options)
     except Exception as exc:
         report(
             "self_query",
@@ -1953,7 +1954,14 @@ def _compress_hits_for_prompt(
     return [{**hit, "text": text} for hit, text in zip(hits, texts)]
 
 
-def answer_question(
+def answer_question(question: str, settings: Settings, *args, **kwargs) -> AnswerResult:
+    """Synchronous entry point for CLI and /api/ask."""
+    return asyncio.run(answer_question_async(
+        question, settings, *args, model_slots=None, retrieval_slots=None, **kwargs
+    ))
+
+
+async def answer_question_async(
     question: str,
     settings: Settings,
     progress: ProgressCallback | None = None,
@@ -1967,6 +1975,9 @@ def answer_question(
     user: UserContext | None = None,
     history: list[dict] | None = None,
     on_token: Callable[[str], None] | None = None,
+    *,
+    model_slots: asyncio.Semaphore | None,
+    retrieval_slots: asyncio.Semaphore | None,
 ) -> AnswerResult:
     """Encode, retrieve and answer through the shared CLI/Web RAG pipeline.
 
@@ -1990,7 +2001,7 @@ def answer_question(
         settings, retrieval_method, top_k, similarity_threshold,
         fusion_method, fusion_k, fusion_alpha,
     )
-    access_policy, access_filter = _access_context(settings, user)
+    access_policy, access_filter = await asyncio.to_thread(_access_context, settings, user)
 
     def report(stage: str, status: str, **detail: object) -> None:
         if progress is not None:
@@ -2004,7 +2015,7 @@ def answer_question(
     if intent is not None:
         report("system", "running", intent=intent)
         started = perf_counter()
-        answer = answer_system_intent(intent, settings, user)
+        answer = await asyncio.to_thread(answer_system_intent, intent, settings, user)
         report(
             "system",
             "completed",
@@ -2022,103 +2033,91 @@ def answer_question(
             "answer": answer,
         }
 
-    with answer_limiter:
-        # 改写要在并发闸之内（它就是用来限制并发 LLM 调用的），但在读锁之外——
-        # 占着读锁等一次慢的 LLM 调用会挡住等待中的写者。
-        retrieval_question = question
-        if history:
-            from chains.answer_chain import condense_question
+    from chains.answer_chain import acondense_question, agenerate_answer, condense_question, generate_answer
 
+    options = {
+        "model_name": settings.llm_model,
+        "openai_api_key": settings.openai_api_key,
+        "openai_base_url": settings.openai_base_url,
+    }
+    retrieval_question = question
+    if history:
+        async with _stage_slot(model_slots, answer_limiter):
             report("condense", "running", model=settings.llm_model)
             started = perf_counter()
-            retrieval_question = condense_question(
-                history,
-                question,
-                model_name=settings.llm_model,
-                openai_api_key=settings.openai_api_key,
-                openai_base_url=settings.openai_base_url,
-            )
+            if model_slots is None:
+                retrieval_question = condense_question(history, question, **options)
+            else:
+                retrieval_question = await acondense_question(history, question, **options)
             report(
-                "condense",
-                "completed",
-                original=question,
-                standalone=retrieval_question,
+                "condense", "completed", original=question, standalone=retrieval_question,
                 duration_ms=round((perf_counter() - started) * 1000),
             )
-        else:
-            report("condense", "skipped")
+    else:
+        report("condense", "skipped")
 
-        company = _resolve_company(retrieval_question, settings, report)
+    company = await _resolve_company(retrieval_question, settings, report, model_slots, options)
 
-        def retrieve(company_filter):
-            args = (
+    async def prepare_context():
+        async def retrieve(company_filter):
+            return await _retrieve_ranked(
                 retrieval_question, settings, method, effective_top_k,
                 effective_threshold, candidate_pool, effective_fusion, effective_k,
                 effective_alpha, user, access_policy, access_filter, report,
+                company=company_filter,
             )
-            # 没有公司条件时保持原有调用形态；有条件时才追加 company。
-            if company_filter is None:
-                return _retrieve_ranked(*args)
-            return _retrieve_ranked(*args, company=company_filter)
 
-        hits, rerank_detail = retrieve(company)
+        hits, rerank_detail = await retrieve(company)
         # 按公司筛选后一条都没召回：模型可能认错了公司，或该公司的文档里确实
         # 没有这部分内容。放开条件在全部文档里再检索一次，并在回答里说明。
         # 只看「召回本身」是否为空：召回了内容、只是被相似度阈值滤掉，说明
         # 该公司有相关材料，不应换成全库结果并声称「未找到」。
         used_fallback = False
-        detected_company = company
         if company is not None and rerank_detail.get("recalled") == 0:
             used_fallback = True
             report("self_query", "completed", company=company, fallback="unfiltered")
-            hits, rerank_detail = retrieve(None)
-            company = None
+            hits, rerank_detail = await retrieve(None)
         # 检索必须留在锁内（要读向量库），但**生成答案不能**：那是远程 LLM
         # 调用，一次几十秒。读锁是「有写者在等就阻塞新读者」的写者优先实现，
         # 所以占着读锁等 LLM 会让一次入库把全站问答一起堵住——和上面改写那步
         # 同样的道理，这里此前漏了。hits 已经在锁内取出来，释放锁后再用是安全的。
         if rerank_detail["status"] == "completed" and not hits and settings.rerank_score_filter_enabled:
             report("answer", "skipped", reason="score_filter_empty")
-            return {"question": question, "retrieval_method": method,
-                    "fusion_method": effective_fusion if method == "hybrid" else None,
-                    "vector_context": [], "vector_hits": [],
-                    "answer": "没有达到重排分数阈值的证据，请降低阈值或关闭分数过滤后重试。"}
+            return None
+        prompt_hits = await asyncio.to_thread(_compress_hits_for_prompt, hits, settings, report)
+        return hits, format_vector_hits(prompt_hits), used_fallback
 
-        # 生成前的证据瘦身：只影响喂给模型的内容，vector_hits 保持全文。
-        prompt_hits = _compress_hits_for_prompt(hits, settings, report)
-        vector_context = format_vector_hits(prompt_hits)
+    async with _stage_slot(retrieval_slots, retrieval_limiter):
+        prepared = await prepare_context()
+    if prepared is None:
+        return {"question": question, "retrieval_method": method,
+                "fusion_method": effective_fusion if method == "hybrid" else None,
+                "vector_context": [], "vector_hits": [],
+                "answer": "没有达到重排分数阈值的证据，请降低阈值或关闭分数过滤后重试。"}
 
-        from chains.answer_chain import generate_answer
-
-        # 回退说明要在生成之前交给前端：流式输出是增量推送的，事后拼在最终文本
-        # 前面会让轮询页面上已经显示的答案缺这一行。
-        if used_fallback:
-            report("answer", "notice", notice=SELF_QUERY_FALLBACK_NOTICE % detected_company)
+    hits, vector_context, used_fallback = prepared
+    notice = SELF_QUERY_FALLBACK_NOTICE % company if used_fallback else ""
+    if notice:
+        report("answer", "notice", notice=notice)
+    async with _stage_slot(model_slots, answer_limiter):
         report("answer", "running", model=settings.llm_model)
         started = perf_counter()
-        answer = generate_answer(
-            question=question,
-            vector_context=vector_context,
-            model_name=settings.llm_model,
-            openai_api_key=settings.openai_api_key,
-            openai_base_url=settings.openai_base_url,
-            history=history,
-            on_token=on_token,
-        )
+        answer_options = dict(options, question=question, vector_context=vector_context,
+                              history=history, on_token=on_token)
+        if model_slots is None:
+            answer = generate_answer(**answer_options)
+        else:
+            answer = await agenerate_answer(**answer_options)
         report(
-            "answer",
-            "completed",
-            model=settings.llm_model,
+            "answer", "completed", model=settings.llm_model,
             duration_ms=round((perf_counter() - started) * 1000),
         )
-        if used_fallback:
-            answer = SELF_QUERY_FALLBACK_NOTICE % detected_company + answer
 
-        return {
-            "question": question,
-            "retrieval_method": method,
-            "fusion_method": effective_fusion if method == "hybrid" else None,
-            "vector_context": vector_context,
-            "vector_hits": hits,
-            "answer": answer,
-        }
+    return {
+        "question": question,
+        "retrieval_method": method,
+        "fusion_method": effective_fusion if method == "hybrid" else None,
+        "vector_context": vector_context,
+        "vector_hits": hits,
+        "answer": notice + answer,
+    }

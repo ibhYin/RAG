@@ -1,6 +1,7 @@
 """compress 阶段的服务层检查：压缩只进 prompt，失败回退原文。"""
 
 import pytest
+from unittest.mock import AsyncMock
 
 from app.config import Settings
 from app.service import answer_question
@@ -24,7 +25,7 @@ def _hits() -> list[dict[str, object]]:
 def _patch_retrieval(monkeypatch, hits):
     monkeypatch.setattr("app.service._access_context", lambda *a: (None, None))
     monkeypatch.setattr(
-        "app.service._retrieve_ranked", lambda *a, **kw: (hits, {"status": "completed"})
+        "app.service._retrieve_ranked", AsyncMock(return_value=(hits, {"status": "completed"}))
     )
 
 

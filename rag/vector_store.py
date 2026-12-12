@@ -1,3 +1,4 @@
+import asyncio
 import hashlib
 import atexit
 import fcntl
@@ -550,17 +551,33 @@ class CachedQueryEmbeddings:
         # 未覆盖的属性（batch_size、client 等）一律透传给真实实例。
         return getattr(self._inner, name)
 
-    def embed_query(self, text: str) -> list[float]:
-        key = self._key(text)
+    def _lookup(self, key: str) -> list[float] | None:
         with self._lock:
             cached = self._data.get(key)
+        return list(cached) if cached is not None else None
+
+    def embed_query(self, text: str) -> list[float]:
+        key = self._key(text)
+        cached = self._lookup(key)
         if cached is not None:
-            return list(cached)
-        vector = self._inner.embed_query(text)
+            return cached
+        return self._save(key, self._inner.embed_query(text))
+
+    def _save(self, key: str, vector: list[float]) -> list[float]:
         with self._lock:
             self._data[key] = [float(v) for v in vector]
             self._flush()
         return vector
+
+    async def aembed_query(self, text: str) -> list[float]:
+        key = self._key(text)
+        cached = await asyncio.to_thread(self._lookup, key)
+        if cached is not None:
+            return cached
+        if not hasattr(self._inner, "aembed_query"):
+            return await asyncio.to_thread(self.embed_query, text)
+        vector = await self._inner.aembed_query(text)
+        return await asyncio.to_thread(self._save, key, vector)
 
     def _flush(self) -> None:
         temporary = self._path.with_name(self._path.name + ".tmp")

@@ -5,14 +5,16 @@ import logging
 import re
 import time
 from contextlib import asynccontextmanager
+from functools import partial
 from http import HTTPStatus
 from pathlib import Path
 from threading import Lock
 from urllib.parse import parse_qs
 
+from anyio import from_thread
 from fastapi import Depends, FastAPI, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse, RedirectResponse, Response
+from fastapi.responses import JSONResponse, RedirectResponse, Response, StreamingResponse
 from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
@@ -704,6 +706,8 @@ async def _lifespan(app: FastAPI):
         yield
     finally:
         try:
+            from app.answer_jobs import drain_answer_jobs
+            await drain_answer_jobs()
             if uploads is not None:
                 uploads._executor.shutdown(wait=True)
             from app.service import knowledge_base_lock
@@ -1130,7 +1134,7 @@ def create_answer_job(
     payload: dict[str, object] = Depends(read_json),
     user: UserContext | None = Depends(get_current_user),
 ) -> JSONResponse:
-    from app.answer_jobs import get_answer_store
+    from app.answer_jobs import AnswerQueueFull, get_answer_store
     from app.conversations import get_conversation_store, owner_of
 
     settings = get_settings()
@@ -1169,8 +1173,8 @@ def create_answer_job(
         model = _read_request_model(payload, request)
         preferences = _request_preferences(payload, user, settings)
         params["top_k"] = preferences["top_k"]
-        job = get_answer_store().create(
-            question_value,
+        create = partial(
+            get_answer_store().create, question_value,
             top_k=params["top_k"],
             similarity_threshold=params["similarity_threshold"],
             retrieval_method=params["retrieval_method"],
@@ -1183,22 +1187,40 @@ def create_answer_job(
             llm_model=model,
             rerank_options=preferences,
         )
+        # 同步路由在 AnyIO 工作线程执行，把任务交回 FastAPI 的事件循环。
+        job = from_thread.run_sync(create)
+    except AnswerQueueFull as exc:
+        raise RequestError(HTTPStatus.TOO_MANY_REQUESTS, str(exc)) from exc
     except ValueError as exc:
         raise RequestError(HTTPStatus.BAD_REQUEST, str(exc)) from exc
     return _json(job, status=HTTPStatus.ACCEPTED)
 
 
 @app.get("/api/answer-jobs/{job_id}")
-def answer_job(job_id: str, user: UserContext | None = Depends(get_current_user)) -> JSONResponse:
+@app.get("/api/answer-jobs/{job_id}/events")
+async def answer_job(request: Request, job_id: str, user: UserContext | None = Depends(get_current_user)) -> Response:
     from app.answer_jobs import get_answer_store
 
+    store = get_answer_store()
     try:
-        job = get_answer_store().get_for_user(job_id, user)
+        if not request.url.path.endswith("/events"):
+            return _json(store.get_for_user(job_id, user))
+        updates = store.watch(job_id, user)
     except KeyError as exc:
         raise RequestError(HTTPStatus.NOT_FOUND, str(exc)) from exc
     except PermissionError as exc:
         raise RequestError(HTTPStatus.FORBIDDEN, str(exc)) from exc
-    return _json(job)
+
+    async def events():
+        async for payload in updates:
+            if payload is None:
+                yield ": keep-alive\n\n"
+            else:
+                yield f"data: {json.dumps(payload, ensure_ascii=False)}\n\n"
+
+    return StreamingResponse(events(), media_type="text/event-stream", headers={
+        "Cache-Control": "no-store", "X-Accel-Buffering": "no",
+    })
 
 
 @app.post("/api/aggregate-jobs")

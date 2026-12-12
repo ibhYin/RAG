@@ -1,5 +1,7 @@
 """answer_question 的自查询接入：自动判断公司、空结果回退、失败降级。"""
 
+from unittest.mock import AsyncMock
+
 from app.config import Settings
 from app.service import answer_question
 
@@ -163,18 +165,18 @@ def test_system_question_marks_self_query_skipped(monkeypatch):
 
 def test_answer_job_streams_fallback_notice_before_generation(monkeypatch):
     """通过任务接口提问时，回退说明要先于模型输出出现在答案流里。"""
-    import threading
+    import asyncio
 
     from app.answer_jobs import AnswerJobStore
 
     class SlowModel:
         def __init__(self):
-            self.started = threading.Event()
-            self.release = threading.Event()
+            self.started = asyncio.Event()
+            self.release = asyncio.Event()
 
-        def generate(self, **kwargs):
+        async def generate(self, **kwargs):
             self.started.set()
-            self.release.wait(timeout=5)
+            await self.release.wait()
             return "模型答案"
 
     slow = SlowModel()
@@ -193,30 +195,35 @@ def test_answer_job_streams_fallback_notice_before_generation(monkeypatch):
     monkeypatch.setattr("app.service.get_vector_store", lambda *a, **kw: Store())
     monkeypatch.setattr("app.service.search_bm25", lambda *a, **kw: [])
     monkeypatch.setattr("app.service.list_companies", lambda settings: ["金达威"])
-    monkeypatch.setattr("chains.answer_chain.extract_company_filter", lambda *a, **kw: "金达威")
-    monkeypatch.setattr("chains.answer_chain.generate_answer", slow.generate)
+
+    async def company(*args, **kwargs):
+        return "金达威"
+
+    monkeypatch.setattr("chains.answer_chain.aextract_company_filter", company)
+    monkeypatch.setattr("chains.answer_chain.agenerate_answer", slow.generate)
 
     settings = Settings(_env_file=None, max_concurrent_answers=1)
     store = AnswerJobStore(settings)
     monkeypatch.setattr(jobs_module, "_answer_store", store)
-    job = store.create("金达威研发投入是多少？", retrieval_method="vector")
 
-    assert slow.started.wait(timeout=5), "生成应已开始"
-    snapshot = store.get(job["id"])
+    async def run():
+        job = store.create("金达威研发投入是多少？", retrieval_method="vector")
 
-    assert snapshot["stages"]["answer"]["status"] == "running"
-    assert snapshot["answer"].startswith("未找到「金达威」的相关内容，以下回答基于全部文档。")
-    assert snapshot["stages"]["self_query"]["detail"]["fallback"] == "unfiltered"
+        await asyncio.wait_for(slow.started.wait(), 5)
+        snapshot = store.get(job["id"])
 
-    slow.release.set()
-    for _ in range(200):
-        if store.get(job["id"])["status"] in {"completed", "failed"}:
-            break
-        __import__("time").sleep(0.02)
-    finished = store.get(job["id"])
-    assert finished["status"] == "completed", finished["error"]
-    assert finished["answer"].count("未找到「金达威」") == 1
-    assert finished["answer"].endswith("模型答案")
+        assert snapshot["stages"]["answer"]["status"] == "running"
+        assert snapshot["answer"].startswith("未找到「金达威」的相关内容，以下回答基于全部文档。")
+        assert snapshot["stages"]["self_query"]["detail"]["fallback"] == "unfiltered"
+
+        slow.release.set()
+        await asyncio.wait_for(store.drain(), 5)
+        finished = store.get(job["id"])
+        assert finished["status"] == "completed", finished["error"]
+        assert finished["answer"].count("未找到「金达威」") == 1
+        assert finished["answer"].endswith("模型答案")
+
+    asyncio.run(run())
 
 
 def test_answer_reports_degraded_when_model_call_really_fails(monkeypatch):
@@ -318,7 +325,7 @@ def test_fallback_with_rerank_enabled_skips_rerank_without_candidates(monkeypatc
     monkeypatch.setattr("app.service.list_companies", lambda settings: ["金达威"])
     monkeypatch.setattr("chains.answer_chain.extract_company_filter", lambda *a, **kw: "金达威")
     monkeypatch.setattr("chains.answer_chain.generate_answer", lambda **kw: "答案")
-    monkeypatch.setattr("rag.reranker.requests.post", lambda *a, **kw: posts.append(a) or Response())
+    monkeypatch.setattr("httpx.AsyncClient.post", AsyncMock(side_effect=lambda *a, **kw: posts.append(a) or Response()))
     stages = []
 
     result = answer_question(

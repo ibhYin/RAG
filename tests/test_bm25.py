@@ -78,7 +78,11 @@ def test_bm25_http_sync_and_async_skip_embeddings(tmp_path, monkeypatch):
     monkeypatch.setattr("app.web.get_settings", lambda: settings)
     store = AnswerJobStore(settings)
     monkeypatch.setattr("app.answer_jobs.get_answer_store", lambda: store)
-    client = TestClient(web_app)
+
+    async def async_answer(**kwargs):
+        return fake_answer(**kwargs)
+
+    monkeypatch.setattr("chains.answer_chain.agenerate_answer", async_answer)
 
     def request(path, payload=None):
         if payload is None:
@@ -88,7 +92,7 @@ def test_bm25_http_sync_and_async_skip_embeddings(tmp_path, monkeypatch):
         assert 200 <= response.status_code < 300, response.text
         return response.json()
 
-    try:
+    with TestClient(web_app) as client:
         payload = {"question": "BM25", "retrieval_method": "bm25", "top_k": 1,
                    "similarity_threshold": 1.0}
         sync = request("/api/ask", payload)
@@ -112,8 +116,6 @@ def test_bm25_http_sync_and_async_skip_embeddings(tmp_path, monkeypatch):
 
         settings.retrieval_method = "bm25"
         assert answer_question("BM25", settings)["vector_hits"] == sync["vector_hits"]
-    finally:
-        store._executor.shutdown(wait=True)
 
 
 @pytest.mark.parametrize("method", [None, "", "semantic", 1, False, [], {}])
