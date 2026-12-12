@@ -1,88 +1,80 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="1576" viewBox="0 0 1200 1576">
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="1536" viewBox="0 0 1200 1536">
 <style>text{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif}.mono{font-family:ui-monospace,'SF Mono',Menlo,Consolas,'Liberation Mono',monospace}</style>
-<rect x="0" y="0" width="1200" height="1576" fill="#ffffff"/>
+<rect x="0" y="0" width="1200" height="1536" fill="#ffffff"/>
 <defs><marker id="arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#94a3b8"/></marker></defs>
 <text x="60" y="62" font-size="30" fill="#0f172a" font-weight="700">文档入库链路 · Ingestion Pipeline</text>
 <text x="60" y="94" font-size="16" fill="#64748b">从多格式文档到 Chroma 向量库与 BM25 索引：六层处理、路由与存储落点</text>
-<rect x="40" y="122" width="1120" height="172" fill="#eff6ff" rx="18" stroke="#2563eb" stroke-width="1" stroke-opacity="0.22"/>
-<rect x="56" y="138" width="6" height="140" fill="#2563eb" rx="3"/>
+<rect x="40" y="122" width="1120" height="152" fill="#eff6ff" rx="18" stroke="#2563eb" stroke-width="1" stroke-opacity="0.22"/>
+<rect x="56" y="138" width="6" height="120" fill="#2563eb" rx="3"/>
 <text x="76" y="163" font-size="18" fill="#1d4ed8" font-weight="600">① 入口层 · 文档进入系统的两种方式</text>
 <g transform="translate(0,184)">
-<rect x="84" y="0" width="500" height="92" fill="#ffffff" rx="12" stroke="#2563eb" stroke-width="1.3" stroke-opacity="0.55"/>
+<rect x="84" y="0" width="500" height="72" fill="#ffffff" rx="12" stroke="#2563eb" stroke-width="1.3" stroke-opacity="0.55"/>
 <text x="334.0" y="28" font-size="16" fill="#0f172a" font-weight="600" text-anchor="middle">Web 上传（主入口）</text>
-<text x="334.0" y="54" font-size="13.5" fill="#1d4ed8" text-anchor="middle" class="mono">POST /api/documents/upload · app/web.py</text>
-<text x="334.0" y="74" font-size="13.5" fill="#64748b" text-anchor="middle">multipart 解析 · 原子落盘 data/raw/ · 访客上传走暂存审批</text>
-<rect x="616" y="0" width="500" height="92" fill="#ffffff" rx="12" stroke="#2563eb" stroke-width="1.3" stroke-opacity="0.55"/>
+<text x="334.0" y="54" font-size="13.5" fill="#64748b" text-anchor="middle">multipart 解析 · 原子落盘 data/raw/ · 访客上传走暂存审批</text>
+<rect x="616" y="0" width="500" height="72" fill="#ffffff" rx="12" stroke="#2563eb" stroke-width="1.3" stroke-opacity="0.55"/>
 <text x="866.0" y="28" font-size="16" fill="#0f172a" font-weight="600" text-anchor="middle">CLI 全量构建</text>
-<text x="866.0" y="54" font-size="13.5" fill="#1d4ed8" text-anchor="middle" class="mono">python -m app.main ingest · app/service.py</text>
-<text x="866.0" y="74" font-size="13.5" fill="#64748b" text-anchor="middle">目录级扫描 → build_vector_index（rag/indexer.py）</text>
+<text x="866.0" y="54" font-size="13.5" fill="#64748b" text-anchor="middle">目录级扫描 → 批量构建向量索引</text>
 </g>
-<rect x="40" y="320" width="1120" height="172" fill="#f1f5f9" rx="18" stroke="#475569" stroke-width="1" stroke-opacity="0.22"/>
-<rect x="56" y="336" width="6" height="140" fill="#475569" rx="3"/>
-<text x="76" y="361" font-size="18" fill="#334155" font-weight="600">② 异步任务队列 · 进程内单 worker</text>
-<g transform="translate(0,382)">
+<rect x="40" y="300" width="1120" height="172" fill="#f1f5f9" rx="18" stroke="#475569" stroke-width="1" stroke-opacity="0.22"/>
+<rect x="56" y="316" width="6" height="140" fill="#475569" rx="3"/>
+<text x="76" y="341" font-size="18" fill="#334155" font-weight="600">② 异步任务队列 · 进程内单 worker</text>
+<g transform="translate(0,362)">
 <rect x="84" y="0" width="1032" height="92" fill="#ffffff" rx="12" stroke="#475569" stroke-width="1.3" stroke-opacity="0.55"/>
-<text x="600.0" y="28" font-size="16" fill="#0f172a" font-weight="600" text-anchor="middle">UploadJobStore · app/uploads.py</text>
-<text x="600.0" y="54" font-size="13.5" fill="#334155" text-anchor="middle" class="mono">ThreadPoolExecutor(max_workers=1) · 任务快照持久化 .web_upload_jobs.json</text>
-<text x="600.0" y="74" font-size="13.5" fill="#64748b" text-anchor="middle">排队上限 5 · 逐文件进度 / 取消 / 失败重试 · 服务启动自动恢复（uploads.recover）</text>
+<text x="600.0" y="28" font-size="16" fill="#0f172a" font-weight="600" text-anchor="middle">上传任务队列（单 worker）</text>
+<text x="600.0" y="54" font-size="13.5" fill="#64748b" text-anchor="middle">单线程池串行执行 · 任务快照持久化 .web_upload_jobs.json</text>
+<text x="600.0" y="74" font-size="13.5" fill="#64748b" text-anchor="middle">排队上限 5 · 逐文件进度 / 取消 / 失败重试 · 服务启动自动恢复</text>
 </g>
-<rect x="40" y="518" width="1120" height="232" fill="#fffbeb" rx="18" stroke="#d97706" stroke-width="1" stroke-opacity="0.22"/>
-<rect x="56" y="534" width="6" height="200" fill="#d97706" rx="3"/>
-<text x="76" y="559" font-size="18" fill="#b45309" font-weight="600">③ 解析层 · load_document_file 按格式路由</text>
-<text x="1136" y="559" font-size="13.5" fill="#64748b" text-anchor="end">解析缓存 .markdown-cache/（内容 SHA256 寻址）· rag/loaders.py</text>
-<g transform="translate(0,580)">
-<rect x="84" y="0" width="200" height="152" fill="#ffffff" rx="12" stroke="#d97706" stroke-width="1.3" stroke-opacity="0.55"/>
+<rect x="40" y="498" width="1120" height="212" fill="#fffbeb" rx="18" stroke="#d97706" stroke-width="1" stroke-opacity="0.22"/>
+<rect x="56" y="514" width="6" height="180" fill="#d97706" rx="3"/>
+<text x="76" y="539" font-size="18" fill="#b45309" font-weight="600">③ 解析层 · 按文件格式路由解析</text>
+<text x="1136" y="539" font-size="13.5" fill="#64748b" text-anchor="end">解析缓存 .markdown-cache/（内容 SHA256 寻址）</text>
+<g transform="translate(0,560)">
+<rect x="84" y="0" width="200" height="132" fill="#ffffff" rx="12" stroke="#d97706" stroke-width="1.3" stroke-opacity="0.55"/>
 <text x="184.0" y="28" font-size="15" fill="#0f172a" font-weight="600" text-anchor="middle">Markdown / TXT</text>
-<text x="184.0" y="54" font-size="13.5" fill="#b45309" text-anchor="middle" class="mono">TextLoader</text>
-<text x="184.0" y="74" font-size="13.5" fill="#64748b" text-anchor="middle">langchain_community</text>
-<text x="184.0" y="94" font-size="13.5" fill="#64748b" text-anchor="middle">直读文本 · 最轻路径</text>
-<rect x="292" y="0" width="200" height="152" fill="#ffffff" rx="12" stroke="#d97706" stroke-width="1.3" stroke-opacity="0.55"/>
+<text x="184.0" y="54" font-size="13.5" fill="#64748b" text-anchor="middle">LangChain 直读文本</text>
+<text x="184.0" y="74" font-size="13.5" fill="#64748b" text-anchor="middle">最轻路径</text>
+<rect x="292" y="0" width="200" height="132" fill="#ffffff" rx="12" stroke="#d97706" stroke-width="1.3" stroke-opacity="0.55"/>
 <text x="392.0" y="28" font-size="15" fill="#0f172a" font-weight="600" text-anchor="middle">文本型 PDF</text>
-<text x="392.0" y="54" font-size="13.5" fill="#b45309" text-anchor="middle" class="mono">PyMuPDF (fitz)</text>
-<text x="392.0" y="74" font-size="13.5" fill="#64748b" text-anchor="middle">blocks → Markdown</text>
+<text x="392.0" y="54" font-size="13.5" fill="#64748b" text-anchor="middle">PyMuPDF 提取</text>
+<text x="392.0" y="74" font-size="13.5" fill="#64748b" text-anchor="middle">文本块转 Markdown</text>
 <text x="392.0" y="94" font-size="13.5" fill="#64748b" text-anchor="middle">启发式识别标题</text>
-<text x="392.0" y="114" font-size="13.5" fill="#64748b" text-anchor="middle">rag/loaders.py</text>
-<rect x="500" y="0" width="200" height="152" fill="#ffffff" rx="12" stroke="#d97706" stroke-width="1.3" stroke-opacity="0.55"/>
+<rect x="500" y="0" width="200" height="132" fill="#ffffff" rx="12" stroke="#d97706" stroke-width="1.3" stroke-opacity="0.55"/>
 <text x="600.0" y="28" font-size="15" fill="#0f172a" font-weight="600" text-anchor="middle">扫描件 PDF</text>
-<text x="600.0" y="54" font-size="13.5" fill="#b45309" text-anchor="middle" class="mono">rag/ocr.py</text>
-<text x="600.0" y="74" font-size="13.5" fill="#64748b" text-anchor="middle">前 3 页预览判型</text>
-<text x="600.0" y="94" font-size="13.5" fill="#64748b" text-anchor="middle">逐页 160dpi 渲染 PNG</text>
-<text x="600.0" y="114" font-size="13.5" fill="#64748b" text-anchor="middle">视觉模型逐页 OCR</text>
-<rect x="708" y="0" width="200" height="152" fill="#ffffff" rx="12" stroke="#d97706" stroke-width="1.3" stroke-opacity="0.55"/>
+<text x="600.0" y="54" font-size="13.5" fill="#64748b" text-anchor="middle">前 3 页预览判型</text>
+<text x="600.0" y="74" font-size="13.5" fill="#64748b" text-anchor="middle">逐页 160dpi 渲染 PNG</text>
+<text x="600.0" y="94" font-size="13.5" fill="#64748b" text-anchor="middle">视觉模型逐页 OCR</text>
+<rect x="708" y="0" width="200" height="132" fill="#ffffff" rx="12" stroke="#d97706" stroke-width="1.3" stroke-opacity="0.55"/>
 <text x="808.0" y="28" font-size="15" fill="#0f172a" font-weight="600" text-anchor="middle">结构化 PDF（勾选）</text>
-<text x="808.0" y="54" font-size="13.5" fill="#b45309" text-anchor="middle" class="mono">MinerU 在线 API</text>
-<text x="808.0" y="74" font-size="13.5" fill="#64748b" text-anchor="middle">rag/mineru_client.py</text>
-<text x="808.0" y="94" font-size="13.5" fill="#64748b" text-anchor="middle">clean_markdown 清洗</text>
-<text x="808.0" y="114" font-size="13.5" fill="#64748b" text-anchor="middle">公式压平 · 表格序列化</text>
-<text x="808.0" y="134" font-size="13.5" fill="#64748b" text-anchor="middle">&gt;200 页自动分卷</text>
-<rect x="916" y="0" width="200" height="152" fill="#ffffff" rx="12" stroke="#d97706" stroke-width="1.3" stroke-opacity="0.55"/>
+<text x="808.0" y="54" font-size="13.5" fill="#64748b" text-anchor="middle">MinerU 在线 API</text>
+<text x="808.0" y="74" font-size="13.5" fill="#64748b" text-anchor="middle">解析结果清洗</text>
+<text x="808.0" y="94" font-size="13.5" fill="#64748b" text-anchor="middle">公式压平 · 表格序列化</text>
+<text x="808.0" y="114" font-size="13.5" fill="#64748b" text-anchor="middle">&gt;200 页自动分卷</text>
+<rect x="916" y="0" width="200" height="132" fill="#ffffff" rx="12" stroke="#d97706" stroke-width="1.3" stroke-opacity="0.55"/>
 <text x="1016.0" y="28" font-size="15" fill="#0f172a" font-weight="600" text-anchor="middle">音视频 / 音频</text>
-<text x="1016.0" y="54" font-size="13.5" fill="#b45309" text-anchor="middle" class="mono">rag/transcriber.py</text>
-<text x="1016.0" y="74" font-size="13.5" fill="#64748b" text-anchor="middle">ffmpeg 抽 16k WAV</text>
-<text x="1016.0" y="94" font-size="13.5" fill="#64748b" text-anchor="middle">600s 切片 → ASR</text>
-<text x="1016.0" y="114" font-size="13.5" fill="#64748b" text-anchor="middle">OpenAI 兼容 / 阿里云</text>
+<text x="1016.0" y="54" font-size="13.5" fill="#64748b" text-anchor="middle">ffmpeg 抽 16k WAV</text>
+<text x="1016.0" y="74" font-size="13.5" fill="#64748b" text-anchor="middle">600s 切片 → ASR</text>
+<text x="1016.0" y="94" font-size="13.5" fill="#64748b" text-anchor="middle">OpenAI 兼容 / 阿里云</text>
 </g>
-<rect x="40" y="776" width="1120" height="250" fill="#f5f3ff" rx="18" stroke="#7c3aed" stroke-width="1" stroke-opacity="0.22"/>
-<rect x="56" y="792" width="6" height="218" fill="#7c3aed" rx="3"/>
-<text x="76" y="817" font-size="18" fill="#6d28d9" font-weight="600">④ 切片层 · split_documents</text>
-<text x="1136" y="817" font-size="13.5" fill="#64748b" text-anchor="end">rag/splitter.py</text>
-<g transform="translate(0,838)">
+<rect x="40" y="736" width="1120" height="250" fill="#f5f3ff" rx="18" stroke="#7c3aed" stroke-width="1" stroke-opacity="0.22"/>
+<rect x="56" y="752" width="6" height="218" fill="#7c3aed" rx="3"/>
+<text x="76" y="777" font-size="18" fill="#6d28d9" font-weight="600">④ 切片层 · 把长文档切成带出处的片段</text>
+<g transform="translate(0,798)">
 <rect x="84" y="0" width="504" height="92" fill="#ffffff" rx="12" stroke="#7c3aed" stroke-width="1.3" stroke-opacity="0.55"/>
 <text x="336.0" y="28" font-size="16" fill="#0f172a" font-weight="600" text-anchor="middle">策略 A · 按标题层级切节</text>
 <text x="336.0" y="54" font-size="13.5" fill="#64748b" text-anchor="middle">MinerU 结构化产物：按 Markdown 标题切节</text>
 <text x="336.0" y="74" font-size="13.5" fill="#64748b" text-anchor="middle">记录 section_path（论文 &gt; 2 方法 &gt; 2.1）</text>
 <rect x="612" y="0" width="504" height="92" fill="#ffffff" rx="12" stroke="#7c3aed" stroke-width="1.3" stroke-opacity="0.55"/>
 <text x="864.0" y="28" font-size="16" fill="#0f172a" font-weight="600" text-anchor="middle">策略 B · 递归字符切分</text>
-<text x="864.0" y="54" font-size="13.5" fill="#64748b" text-anchor="middle">RecursiveCharacterTextSplitter 分隔符逐级回退</text>
+<text x="864.0" y="54" font-size="13.5" fill="#64748b" text-anchor="middle">分隔符逐级回退的递归切分</text>
 <text x="864.0" y="74" font-size="13.5" fill="#64748b" text-anchor="middle">## → 段落 → 句读 → 空格</text>
 <rect x="84" y="106" width="1032" height="64" fill="#ffffff" rx="12" stroke="#7c3aed" stroke-width="1.3" stroke-opacity="0.55"/>
 <text x="600.0" y="133.0" font-size="13.5" fill="#6d28d9" text-anchor="middle" class="mono">chunk_size 800 · overlap 120（随 embedding_max_input_bytes 自动缩小）</text>
 <text x="600.0" y="153.0" font-size="13.5" fill="#64748b" text-anchor="middle">chunk_id = {doc_id}#chunk_NNN · start/end_char 原文偏移 · 权限组元数据 · 剔除页眉废片</text>
 </g>
-<rect x="40" y="1052" width="1120" height="192" fill="#f0fdfa" rx="18" stroke="#0d9488" stroke-width="1" stroke-opacity="0.22"/>
-<rect x="56" y="1068" width="6" height="160" fill="#0d9488" rx="3"/>
-<text x="76" y="1093" font-size="18" fill="#0f766e" font-weight="600">⑤ 向量化与写入 · Embedding → Chroma</text>
-<g transform="translate(0,1114)">
+<rect x="40" y="1012" width="1120" height="192" fill="#f0fdfa" rx="18" stroke="#0d9488" stroke-width="1" stroke-opacity="0.22"/>
+<rect x="56" y="1028" width="6" height="160" fill="#0d9488" rx="3"/>
+<text x="76" y="1053" font-size="18" fill="#0f766e" font-weight="600">⑤ 向量化与写入 · Embedding → Chroma</text>
+<g transform="translate(0,1074)">
 <rect x="84" y="0" width="470" height="112" fill="#ffffff" rx="12" stroke="#0d9488" stroke-width="1.3" stroke-opacity="0.55"/>
 <text x="319.0" y="28" font-size="16" fill="#0f172a" font-weight="600" text-anchor="middle">Embedding 批量编码</text>
 <text x="319.0" y="54" font-size="13.5" fill="#0f766e" text-anchor="middle" class="mono">OpenAI 兼容 /embeddings</text>
@@ -90,14 +82,13 @@
 <text x="319.0" y="94" font-size="13.5" fill="#64748b" text-anchor="middle">批 10 · 失败重试 7 次（尊重限流）</text>
 <rect x="646" y="0" width="470" height="112" fill="#ffffff" rx="12" stroke="#0d9488" stroke-width="1.3" stroke-opacity="0.55"/>
 <text x="881.0" y="28" font-size="16" fill="#0f172a" font-weight="600" text-anchor="middle">Chroma 增量写入</text>
-<text x="881.0" y="54" font-size="13.5" fill="#0f766e" text-anchor="middle" class="mono">replace_documents · rag/vector_store.py</text>
-<text x="881.0" y="74" font-size="13.5" fill="#64748b" text-anchor="middle">collection knowledge_base · 每批 1000 条</text>
-<text x="881.0" y="94" font-size="13.5" fill="#64748b" text-anchor="middle">先写新向量，再清理同 doc_id 旧块</text>
+<text x="881.0" y="54" font-size="13.5" fill="#64748b" text-anchor="middle">知识库集合 · 每批 1000 条</text>
+<text x="881.0" y="74" font-size="13.5" fill="#64748b" text-anchor="middle">先写新向量，再清理同文档旧块</text>
 </g>
-<rect x="40" y="1270" width="1120" height="238" fill="#f0fdf4" rx="18" stroke="#16a34a" stroke-width="1" stroke-opacity="0.22"/>
-<rect x="56" y="1286" width="6" height="206" fill="#16a34a" rx="3"/>
-<text x="76" y="1311" font-size="18" fill="#15803d" font-weight="600">⑥ 存储落盘 · data/indexes/{kb}/generations/{gen_id}/</text>
-<g transform="translate(0,1332)">
+<rect x="40" y="1230" width="1120" height="238" fill="#f0fdf4" rx="18" stroke="#16a34a" stroke-width="1" stroke-opacity="0.22"/>
+<rect x="56" y="1246" width="6" height="206" fill="#16a34a" rx="3"/>
+<text x="76" y="1271" font-size="18" fill="#15803d" font-weight="600">⑥ 存储落盘 · data/indexes/{kb}/generations/{gen_id}/</text>
+<g transform="translate(0,1292)">
 <rect x="84" y="0" width="332" height="72" fill="#ffffff" rx="12" stroke="#16a34a" stroke-width="1.3" stroke-opacity="0.55"/>
 <text x="250.0" y="28" font-size="15" fill="#0f172a" font-weight="600" text-anchor="middle">Chroma 向量库 · chroma.sqlite3</text>
 <text x="250.0" y="54" font-size="13.5" fill="#64748b" text-anchor="middle">向量 + 原文 + 元数据 · 单一数据源</text>
@@ -115,25 +106,25 @@
 <text x="600.0" y="140" font-size="13.5" fill="#64748b" text-anchor="middle">上传原文件保留</text>
 <rect x="784" y="86" width="332" height="72" fill="#ffffff" rx="12" stroke="#16a34a" stroke-width="1.3" stroke-opacity="0.55"/>
 <text x="950.0" y="114" font-size="15" fill="#0f172a" font-weight="600" text-anchor="middle">审计 · ingest.files</text>
-<text x="950.0" y="140" font-size="13.5" fill="#64748b" text-anchor="middle">audit.record · 失败原因脱敏</text>
+<text x="950.0" y="140" font-size="13.5" fill="#64748b" text-anchor="middle">审计记录 · 失败原因脱敏</text>
 </g>
-<line x1="334.0" y1="294" x2="334.0" y2="320" stroke="#94a3b8" stroke-width="2" marker-end="url(#arr)"/>
-<line x1="866.0" y1="294" x2="866.0" y2="320" stroke="#94a3b8" stroke-width="2" marker-end="url(#arr)"/>
-<line x1="600" y1="492" x2="600" y2="518" stroke="#94a3b8" stroke-width="2" marker-end="url(#arr)"/>
-<line x1="184.0" y1="750" x2="184.0" y2="776" stroke="#94a3b8" stroke-width="2" marker-end="url(#arr)"/>
-<line x1="392.0" y1="750" x2="392.0" y2="776" stroke="#94a3b8" stroke-width="2" marker-end="url(#arr)"/>
-<line x1="600.0" y1="750" x2="600.0" y2="776" stroke="#94a3b8" stroke-width="2" marker-end="url(#arr)"/>
-<line x1="808.0" y1="750" x2="808.0" y2="776" stroke="#94a3b8" stroke-width="2" marker-end="url(#arr)"/>
-<line x1="1016.0" y1="750" x2="1016.0" y2="776" stroke="#94a3b8" stroke-width="2" marker-end="url(#arr)"/>
-<line x1="600" y1="1026" x2="600" y2="1052" stroke="#94a3b8" stroke-width="2" marker-end="url(#arr)"/>
-<line x1="562" y1="1170.0" x2="638" y2="1170.0" stroke="#94a3b8" stroke-width="2" marker-end="url(#arr)"/>
-<line x1="600" y1="1244" x2="600" y2="1270" stroke="#94a3b8" stroke-width="2" marker-end="url(#arr)"/>
-<rect x="502.6" y="293.5" width="194.8" height="21" fill="#ffffff" rx="10.5"/>
-<text x="600" y="309.0" font-size="13" fill="#64748b" text-anchor="middle">原始文件原子落盘 data/raw/</text>
-<rect x="508.84" y="749.5" width="182.32000000000002" height="21" fill="#ffffff" rx="10.5"/>
-<text x="600" y="765.0" font-size="13" fill="#64748b" text-anchor="middle">LangChain Document 列表</text>
-<rect x="694.58" y="1025.5" width="130.84" height="21" fill="#ffffff" rx="10.5"/>
-<text x="760" y="1041.0" font-size="13" fill="#64748b" text-anchor="middle">切片 + 权限元数据</text>
-<text x="60" y="1522" font-size="14" fill="#64748b">注：索引重建在独立 generation 目录内构建，切片数与评测锚定校验通过后原子切换运行时配置，失败自动保留旧库。</text>
-<text x="60" y="1550" font-size="14" fill="#64748b">解析器、向量模型与 chunk 参数可经设置页写入 config/runtime_config.json 覆盖默认值；解析缓存按文件内容 SHA256 复用。</text>
+<line x1="334.0" y1="274" x2="334.0" y2="300" stroke="#94a3b8" stroke-width="2" marker-end="url(#arr)"/>
+<line x1="866.0" y1="274" x2="866.0" y2="300" stroke="#94a3b8" stroke-width="2" marker-end="url(#arr)"/>
+<line x1="600" y1="472" x2="600" y2="498" stroke="#94a3b8" stroke-width="2" marker-end="url(#arr)"/>
+<line x1="184.0" y1="710" x2="184.0" y2="736" stroke="#94a3b8" stroke-width="2" marker-end="url(#arr)"/>
+<line x1="392.0" y1="710" x2="392.0" y2="736" stroke="#94a3b8" stroke-width="2" marker-end="url(#arr)"/>
+<line x1="600.0" y1="710" x2="600.0" y2="736" stroke="#94a3b8" stroke-width="2" marker-end="url(#arr)"/>
+<line x1="808.0" y1="710" x2="808.0" y2="736" stroke="#94a3b8" stroke-width="2" marker-end="url(#arr)"/>
+<line x1="1016.0" y1="710" x2="1016.0" y2="736" stroke="#94a3b8" stroke-width="2" marker-end="url(#arr)"/>
+<line x1="600" y1="986" x2="600" y2="1012" stroke="#94a3b8" stroke-width="2" marker-end="url(#arr)"/>
+<line x1="562" y1="1130.0" x2="638" y2="1130.0" stroke="#94a3b8" stroke-width="2" marker-end="url(#arr)"/>
+<line x1="600" y1="1204" x2="600" y2="1230" stroke="#94a3b8" stroke-width="2" marker-end="url(#arr)"/>
+<rect x="502.6" y="273.5" width="194.8" height="21" fill="#ffffff" rx="10.5"/>
+<text x="600" y="289.0" font-size="13" fill="#64748b" text-anchor="middle">原始文件原子落盘 data/raw/</text>
+<rect x="508.84" y="709.5" width="182.32000000000002" height="21" fill="#ffffff" rx="10.5"/>
+<text x="600" y="725.0" font-size="13" fill="#64748b" text-anchor="middle">LangChain Document 列表</text>
+<rect x="694.58" y="985.5" width="130.84" height="21" fill="#ffffff" rx="10.5"/>
+<text x="760" y="1001.0" font-size="13" fill="#64748b" text-anchor="middle">切片 + 权限元数据</text>
+<text x="60" y="1482" font-size="14" fill="#64748b">注：索引重建在独立 generation 目录内构建，切片数与评测锚定校验通过后原子切换运行时配置，失败自动保留旧库。</text>
+<text x="60" y="1510" font-size="14" fill="#64748b">解析器、向量模型与 chunk 参数可经设置页写入 config/runtime_config.json 覆盖默认值；解析缓存按文件内容 SHA256 复用。</text>
 </svg>
