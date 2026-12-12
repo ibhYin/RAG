@@ -296,6 +296,7 @@ def ingest_documents(
     rebuild: bool = False,
     knowledge_base_id: str | None = None,
     embedding_batch_size: int = 10,
+    retained_doc_ids: set[str] | None = None,
 ) -> Chroma:
     vector_store = get_vector_store(
         persist_dir,
@@ -315,6 +316,14 @@ def ingest_documents(
     if documents:
         _add_documents(vector_store, documents, document_ids)
     stale_ids = existing_ids.difference(document_ids)
+    if stale_ids and retained_doc_ids:
+        # Fingerprint-skipped files are still in the data directory; their
+        # chunks must survive the rebuild sweep. Narrowing needs chunk ids per
+        # doc_id, which only Chroma knows — fetch them in one metadata query.
+        retained = vector_store.get(
+            where={"doc_id": {"$in": sorted(retained_doc_ids)}}, include=[]
+        )
+        stale_ids -= set(retained.get("ids", []))
     if stale_ids:
         # Delete stale records only after all new embeddings were written successfully.
         _delete_ids(vector_store, sorted(stale_ids))

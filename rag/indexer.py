@@ -3,6 +3,13 @@ from pathlib import Path
 from langchain_core.documents import Document
 
 from app.access import load_access_policy
+from rag.index_fingerprint import (
+    file_fingerprint,
+    load_fingerprints,
+    read_fingerprint_params,
+    unchanged_paths,
+    write_fingerprints,
+)
 from rag.index_manifest import ensure_index_embedding_model, write_index_manifest
 from rag.loaders import load_documents
 from rag.splitter import split_documents
@@ -56,8 +63,45 @@ def build_vector_index(
         raise ValueError(f"Data directory does not exist: {data_dir}")
 
     ensure_index_embedding_model(persist_dir, embedding_model)
+
+    # Fingerprint skip: files whose content and chunk-shaping params both match
+    # the previous run are neither loaded nor re-embedded. A skipped file's
+    # chunks stay in the index, so rebuild's stale sweep must retain them.
+    skip_params = {
+        "chunk_size": chunk_size,
+        "chunk_overlap": chunk_overlap,
+        "knowledge_base_id": knowledge_base_id,
+        "structurize": structurize,
+        "structurize_provider": structurize_provider,
+        "mineru_model_version": mineru_model_version,
+        "ocr_model": ocr_model,
+    }
+    stored_fingerprints = load_fingerprints(persist_dir)
+    stored_params = read_fingerprint_params(persist_dir)
+    retained_doc_ids: set[str] = set()
+    skipped_paths: set[str] = set()
+    # Digests of files present this run; always computed so the run records a
+    # fingerprint baseline even on the first run (nothing can be skipped then).
+    from rag.constants import SUPPORTED_SUFFIXES
+
+    candidate_paths = [
+        path
+        for path in sorted(data_dir.rglob("*"))
+        if path.is_file() and path.suffix.lower() in SUPPORTED_SUFFIXES
+    ]
+    current_digests = {
+        str(path): file_fingerprint(path, skip_params) for path in candidate_paths
+    }
+    if stored_params == skip_params and stored_fingerprints:
+        skipped = unchanged_paths(current_digests, stored_fingerprints, skip_params)
+        from rag.splitter import build_doc_id
+
+        skipped_paths = set(skipped)
+        retained_doc_ids = {build_doc_id(path) for path in skipped_paths}
+
     documents = load_documents(
         data_dir,
+        skip_paths=skipped_paths,
         openai_api_key=openai_api_key,
         openai_base_url=openai_base_url,
         ocr_model=ocr_model,
@@ -78,7 +122,7 @@ def build_vector_index(
         aliyun_oss_endpoint=aliyun_oss_endpoint,
         aliyun_oss_prefix=aliyun_oss_prefix,
     )
-    if not documents:
+    if not documents and not retained_doc_ids:
         raise ValueError(f"No supported documents found in: {data_dir}")
 
     ocr_required = {
@@ -111,7 +155,7 @@ def build_vector_index(
         access_policy=access_policy,
         max_input_bytes=embedding_max_input_bytes,
     )
-    if not chunks:
+    if not chunks and not retained_doc_ids:
         raise ValueError(f"Documents contained no indexable text: {data_dir}")
 
     ingest_documents(
@@ -123,9 +167,28 @@ def build_vector_index(
         rebuild=rebuild,
         knowledge_base_id=knowledge_base_id,
         embedding_batch_size=embedding_batch_size,
+        retained_doc_ids=retained_doc_ids or None,
     )
     from rag.markdown_cache import write_documents
 
     write_documents(persist_dir, documents)
     write_index_manifest(persist_dir, embedding_model, chunk_size=chunk_size, chunk_overlap=chunk_overlap)
+
+    # Record fingerprints for the files processed this run; skipped files keep
+    # their existing entries so they stay skip-eligible next run.
+    if current_digests:
+        from rag.index_fingerprint import FINGERPRINTS_NAME, fingerprint_path
+
+        records = dict(stored_fingerprints)
+        for path in current_digests:
+            if path in skipped_paths:
+                continue
+            records[path] = {
+                "content_sha256": current_digests[path],
+                "params": skip_params,
+            }
+        # Drop entries for files no longer in the data directory.
+        live_paths = set(current_digests) | skipped_paths
+        records = {path: record for path, record in records.items() if path in live_paths}
+        write_fingerprints(persist_dir, records)
     return documents, chunks

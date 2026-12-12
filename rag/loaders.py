@@ -46,18 +46,24 @@ def load_documents(
     aliyun_oss_bucket: str = "",
     aliyun_oss_endpoint: str = "",
     aliyun_oss_prefix: str = "",
+    skip_paths: set[str] | None = None,
 ) -> list[Document]:
     """Load local text documents from the knowledge base directory.
 
     When structurize is True, files are converted to Markdown via MinerU before
-    chunking. Media files are always transcribed via ASR.
+    chunking. Media files are always transcribed via ASR. Files in `skip_paths`
+    (absolute, as strings) are already indexed with identical content and
+    params, so they are neither loaded nor converted.
     """
 
     documents: list[Document] = []
+    skipped = skip_paths or set()
 
     # 遍历知识库目录，只处理当前支持的文本和 PDF 文件。
     for path in sorted(data_dir.rglob("*")):
         if not path.is_file() or path.suffix.lower() not in SUPPORTED_SUFFIXES:
+            continue
+        if str(path) in skipped:
             continue
 
         documents.extend(
