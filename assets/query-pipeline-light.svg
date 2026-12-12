@@ -1,6 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="2236" viewBox="0 0 1200 2236">
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="2270" viewBox="0 0 1200 2270">
 <style>text{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif}.mono{font-family:ui-monospace,'SF Mono',Menlo,Consolas,'Liberation Mono',monospace}</style>
-<rect x="0" y="0" width="1200" height="2236" fill="#ffffff"/>
+<rect x="0" y="0" width="1200" height="2270" fill="#ffffff"/>
 <defs><marker id="arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#94a3b8"/></marker></defs>
 <text x="60" y="62" font-size="30" fill="#0f172a" font-weight="700">问答检索链路 · Query &amp; Answer Pipeline</text>
 <text x="60" y="94" font-size="16" fill="#64748b">从问题输入到带引用的答案输出：九层处理、路由与降级路径</text>
@@ -94,8 +94,8 @@
 <text x="600.0" y="74" font-size="13.5" fill="#64748b" text-anchor="middle">切片标识等元数据不参与压缩，引用定位不受影响</text>
 <text x="600.0" y="94" font-size="13.5" fill="#64748b" text-anchor="middle">超长切片自动切窗打分 · 模型加载失败自动回退原文，不阻塞问答</text>
 </g>
-<rect x="40" y="1644" width="1120" height="298" fill="#f0fdf4" rx="18" stroke="#16a34a" stroke-width="1" stroke-opacity="0.22"/>
-<rect x="56" y="1660" width="6" height="266" fill="#16a34a" rx="3"/>
+<rect x="40" y="1644" width="1120" height="332" fill="#f0fdf4" rx="18" stroke="#16a34a" stroke-width="1" stroke-opacity="0.22"/>
+<rect x="56" y="1660" width="6" height="300" fill="#16a34a" rx="3"/>
 <text x="76" y="1685" font-size="18" fill="#15803d" font-weight="600">⑧ 组装与生成层</text>
 <g transform="translate(0,1706)">
 <rect x="84" y="0" width="504" height="112" fill="#ffffff" rx="12" stroke="#16a34a" stroke-width="1.3" stroke-opacity="0.55"/>
@@ -107,15 +107,16 @@
 <text x="864.0" y="54" font-size="13.5" fill="#64748b" text-anchor="middle">只依据上下文作答，结论必须引用来源</text>
 <text x="864.0" y="74" font-size="13.5" fill="#64748b" text-anchor="middle">输入：原始问题 + 8 轮历史 + 来源切片</text>
 <text x="864.0" y="94" font-size="13.5" fill="#64748b" text-anchor="middle">引用格式 [source: chunk_id]</text>
-<rect x="84" y="126" width="1032" height="92" fill="#ffffff" rx="12" stroke="#16a34a" stroke-width="1.3" stroke-opacity="0.55"/>
-<text x="600.0" y="154" font-size="16" fill="#0f172a" font-weight="600" text-anchor="middle">流式生成 · LangChain astream()</text>
-<text x="600.0" y="180" font-size="13.5" fill="#64748b" text-anchor="middle">OpenAI 兼容对话模型（可配置）· 逐段输出，前端增量显示</text>
-<text x="600.0" y="200" font-size="13.5" fill="#64748b" text-anchor="middle">超时 60s · 失败重试 2 次</text>
+<rect x="84" y="140" width="1032" height="112" fill="#ffffff" rx="12" stroke="#16a34a" stroke-width="1.3" stroke-opacity="0.55"/>
+<text x="600.0" y="168" font-size="16" fill="#0f172a" font-weight="600" text-anchor="middle">无证据不生成</text>
+<text x="600.0" y="194" font-size="13.5" fill="#64748b" text-anchor="middle">检索未命中 → 改写问题重试一次，仍不中再放宽阈值重试</text>
+<text x="600.0" y="214" font-size="13.5" fill="#64748b" text-anchor="middle">最终无证据 → 跳过模型生成，直接提示补充关键词，不编造答案</text>
+<text x="600.0" y="234" font-size="13.5" fill="#64748b" text-anchor="middle">上下文不足 → 只回答有依据的部分，其余明确说明无法确定</text>
 </g>
-<rect x="40" y="1968" width="1120" height="172" fill="#f1f5f9" rx="18" stroke="#475569" stroke-width="1" stroke-opacity="0.22"/>
-<rect x="56" y="1984" width="6" height="140" fill="#475569" rx="3"/>
-<text x="76" y="2009" font-size="18" fill="#334155" font-weight="600">⑨ 输出与落盘层</text>
-<g transform="translate(0,2030)">
+<rect x="40" y="2002" width="1120" height="172" fill="#f1f5f9" rx="18" stroke="#475569" stroke-width="1" stroke-opacity="0.22"/>
+<rect x="56" y="2018" width="6" height="140" fill="#475569" rx="3"/>
+<text x="76" y="2043" font-size="18" fill="#334155" font-weight="600">⑨ 输出与落盘层</text>
+<g transform="translate(0,2064)">
 <rect x="84" y="0" width="332" height="92" fill="#ffffff" rx="12" stroke="#475569" stroke-width="1.3" stroke-opacity="0.55"/>
 <text x="250.0" y="28" font-size="16" fill="#0f172a" font-weight="600" text-anchor="middle">答案 + 可定位引用</text>
 <text x="250.0" y="54" font-size="13.5" fill="#64748b" text-anchor="middle">[source: chunk_id] 点击跳转原文位置</text>
@@ -138,8 +139,8 @@
 <line x1="600" y1="1400" x2="600" y2="1426" stroke="#94a3b8" stroke-width="2" marker-end="url(#arr)"/>
 <line x1="600" y1="1618" x2="600" y2="1644" stroke="#94a3b8" stroke-width="2" marker-end="url(#arr)"/>
 <polyline points="1160,656.0 1184,656.0 1184,1762.0 1116,1762.0" fill="none" stroke="#94a3b8" stroke-width="2" stroke-dasharray="6 5" marker-end="url(#arr)"/>
-<line x1="600" y1="1942" x2="600" y2="1968" stroke="#94a3b8" stroke-width="2" marker-end="url(#arr)"/>
-<rect x="489.6" y="293.5" width="220.8" height="21" fill="#ffffff" rx="10.5"/>
+<line x1="600" y1="1976" x2="600" y2="2002" stroke="#94a3b8" stroke-width="2" marker-end="url(#arr)"/>
+<rect x="501.03999999999996" y="293.5" width="197.92000000000002" height="21" fill="#ffffff" rx="10.5"/>
 <text x="600" y="309.0" font-size="13" fill="#64748b" text-anchor="middle">202 返回任务 ID · 订阅 SSE</text>
 <rect x="494.8" y="729.5" width="210.4" height="21" fill="#ffffff" rx="10.5"/>
 <text x="600" y="745.0" font-size="13" fill="#64748b" text-anchor="middle">改写后问题 + 公司条件 → 检索</text>
@@ -152,9 +153,9 @@
 <rect x="698.5" y="1617.5" width="83" height="21" fill="#ffffff" rx="10.5"/>
 <text x="740" y="1633.0" font-size="13" fill="#64748b" text-anchor="middle">压缩后正文</text>
 <text x="0" y="0" font-size="13.5" fill="#64748b" text-anchor="middle" transform="translate(1167,1209.0) rotate(90)">原始问题 + 完整历史 → 直达⑧</text>
-<rect x="705.0" y="1941.5" width="70" height="21" fill="#ffffff" rx="10.5"/>
-<text x="740" y="1957.0" font-size="13" fill="#64748b" text-anchor="middle">流式答案</text>
-<text x="60" y="2154" font-size="14" fill="#64748b">召回期间持有知识库读锁，索引写入需等待召回完成。改写、重排、压缩和答案生成在锁外执行。</text>
-<text x="60" y="2182" font-size="14" fill="#64748b">降级策略：检索单路降级、重排回退原排序、改写回退原问题、条件提取失败不筛选、压缩失败回退原文。</text>
-<text x="60" y="2210" font-size="14" fill="#64748b">按公司筛选后无结果 → 自动放开条件在全部文档重检索，回答开头说明「未找到该公司的相关内容」。</text>
+<rect x="705.0" y="1975.5" width="70" height="21" fill="#ffffff" rx="10.5"/>
+<text x="740" y="1991.0" font-size="13" fill="#64748b" text-anchor="middle">流式答案</text>
+<text x="60" y="2188" font-size="14" fill="#64748b">召回期间持有知识库读锁，索引写入需等待召回完成。改写、重排、压缩和答案生成在锁外执行。</text>
+<text x="60" y="2216" font-size="14" fill="#64748b">降级策略：检索单路降级、重排回退原排序、改写回退原问题、条件提取失败不筛选、压缩失败回退原文。</text>
+<text x="60" y="2244" font-size="14" fill="#64748b">按公司筛选后无结果 → 自动放开条件在全部文档重检索，回答开头说明「未找到该公司的相关内容」。</text>
 </svg>
