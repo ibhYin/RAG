@@ -368,11 +368,12 @@ def test_hybrid_starts_both_recall_paths_concurrently(monkeypatch):
     monkeypatch.setattr("app.service.get_embeddings", lambda *args: Embeddings())
     monkeypatch.setattr("app.service.get_vector_store", lambda *args: Store())
     monkeypatch.setattr("app.service.search_bm25", bm25)
-    monkeypatch.setattr("chains.answer_chain.generate_answer", lambda **kwargs: "answer")
+    monkeypatch.setattr("chains.answer_chain.generate_answer", lambda **kwargs: pytest.fail("no evidence"))
 
     result = answer_question("并行", Settings(_env_file=None), retrieval_method="hybrid")
 
-    assert result["answer"] == "answer"
+    assert "未检索到相关资料" in result["answer"]
+    assert not barrier.broken
 
 
 @pytest.mark.parametrize("failed_path", ["vector", "bm25"])

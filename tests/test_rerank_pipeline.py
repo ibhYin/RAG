@@ -53,10 +53,17 @@ def test_aggregate_explicitly_disables_rerank(monkeypatch):
     run_aggregate("theme", Settings(_env_file=None, rerank_enabled=True), sample_size=200, top_categories=3)
 
 
-def test_all_filtered_candidates_skip_answer_generation(monkeypatch):
+@pytest.mark.parametrize("status,reason,message", [
+    ("skipped", "no_hits", "未检索到相关资料"),
+    ("completed", "score_filter_empty", "没有达到相关性阈值"),
+])
+def test_no_evidence_skips_answer_generation(monkeypatch, status, reason, message):
     monkeypatch.setattr("app.service._access_context", lambda *a: (None, None))
-    monkeypatch.setattr("app.service._retrieve_ranked", AsyncMock(return_value=([], {"status": "completed"})))
+    monkeypatch.setattr("app.service._retrieve_ranked", AsyncMock(return_value=([], {"status": status})))
     monkeypatch.setattr("chains.answer_chain.generate_answer", lambda **kw: pytest.fail("no evidence, no generation"))
     settings = Settings(_env_file=None, rerank_enabled=True, rerank_score_filter_enabled=True, rerank_score_threshold=.9)
-    result = answer_question("解释注意力机制", settings)
-    assert result["vector_hits"] == [] and "没有达到" in result["answer"]
+    events = []
+    result = answer_question("解释注意力机制", settings, progress=lambda *event: events.append(event))
+    assert result["vector_hits"] == result["vector_context"] == []
+    assert message in result["answer"]
+    assert events[-1] == ("answer", "skipped", {"reason": reason})

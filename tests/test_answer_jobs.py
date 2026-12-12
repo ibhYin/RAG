@@ -221,7 +221,8 @@ async def test_retrieval_runs_while_single_model_stream_is_busy(monkeypatch):
         assert get_ident() != loop_thread
         if question == "第二问":
             loop.call_soon_threadsafe(second_retrieved.set)
-        return []
+        return [{"rank": 1, "chunk_id": "doc#1", "doc_id": "doc", "title": "示例",
+                 "source": "doc.md", "text": "模拟证据"}]
 
     async def stream(inputs):
         assert get_ident() == loop_thread
@@ -262,7 +263,9 @@ async def test_web_job_waits_for_shared_model_capacity(monkeypatch):
     shared = BoundedSemaphore(1)
     monkeypatch.setattr(service, "answer_limiter", shared)
     monkeypatch.setattr(service, "list_companies", lambda settings: [])
-    monkeypatch.setattr(service, "_retrieve_ranked", AsyncMock(return_value=([], {"status": "skipped"})))
+    hits = [{"rank": 1, "chunk_id": "doc#1", "doc_id": "doc", "title": "示例",
+                 "source": "doc.md", "text": "模拟证据"}]
+    monkeypatch.setattr(service, "_retrieve_ranked", AsyncMock(return_value=(hits, {"status": "skipped"})))
 
     async def generate(**kwargs):
         assert not shared.acquire(blocking=False)

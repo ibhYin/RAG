@@ -2114,25 +2114,20 @@ async def answer_question_async(
             used_fallback = True
             report("self_query", "completed", company=company, fallback="unfiltered")
             hits, rerank_detail = await retrieve(None)
-        # 检索必须留在锁内（要读向量库），但**生成答案不能**：那是远程 LLM
-        # 调用，一次几十秒。读锁是「有写者在等就阻塞新读者」的写者优先实现，
-        # 所以占着读锁等 LLM 会让一次入库把全站问答一起堵住——和上面改写那步
-        # 同样的道理，这里此前漏了。hits 已经在锁内取出来，释放锁后再用是安全的。
-        if rerank_detail["status"] == "completed" and not hits and settings.rerank_score_filter_enabled:
-            report("answer", "skipped", reason="score_filter_empty")
-            return None
         prompt_hits = await asyncio.to_thread(_compress_hits_for_prompt, hits, settings, report)
-        return hits, format_vector_hits(prompt_hits), used_fallback
+        return hits, format_vector_hits(prompt_hits), used_fallback, rerank_detail
 
     async with _stage_slot(retrieval_slots, retrieval_limiter):
-        prepared = await prepare_context()
-    if prepared is None:
+        hits, vector_context, used_fallback, rerank_detail = await prepare_context()
+    if not hits:
+        filtered = rerank_detail["status"] == "completed" and settings.rerank_score_filter_enabled
+        report("answer", "skipped", reason="score_filter_empty" if filtered else "no_hits")
         return {"question": question, "retrieval_method": method,
                 "fusion_method": effective_fusion if method == "hybrid" else None,
                 "vector_context": [], "vector_hits": [],
-                "answer": "没有达到重排分数阈值的证据，请降低阈值或关闭分数过滤后重试。"}
+                "answer": ("检索到的资料没有达到相关性阈值，无法据此回答。请补充关键词或限定查询范围。"
+                           if filtered else "知识库中未检索到相关资料。请尝试更换关键词或补充相关文档。")}
 
-    hits, vector_context, used_fallback = prepared
     notice = SELF_QUERY_FALLBACK_NOTICE % company if used_fallback else ""
     if notice:
         report("answer", "notice", notice=notice)
