@@ -1,6 +1,11 @@
 # RAG · 可追溯的本地知识库
 
 [![CI](https://github.com/ibhYin/RAG/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/ibhYin/RAG/actions/workflows/ci.yml)
+![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white)
+![FastAPI](https://img.shields.io/badge/FastAPI-009688?logo=fastapi&logoColor=white)
+![LangChain](https://img.shields.io/badge/LangChain-问答链-1C3C3C?logo=langchain&logoColor=white)
+![Ollama](https://img.shields.io/badge/Ollama-本地模型-6366F1)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
 导入中文 PDF、Markdown 或 TXT，围绕文档连续追问。页面实时显示检索进度和逐段生成的答案，点击引用即可回到原文核对。
 
